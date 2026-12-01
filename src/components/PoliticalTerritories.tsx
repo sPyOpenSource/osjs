@@ -21,9 +21,9 @@ export default function PoliticalTerritories({ cities, ownership, factionFilter 
             data-territory-owner={owner}
             d={path}
             fill={`var(--color-country-${owner}, var(--color-country-ronin))`}
-            fillOpacity={focused ? (owner === 'ronin' ? 0.16 : 0.46) : 0.07}
+            fillOpacity={focused ? (owner === 'ronin' ? 0.22 : 0.68) : 0.06}
             stroke="var(--color-map-territory-border)"
-            strokeOpacity={focused ? 0.55 : 0.12}
+            strokeOpacity={focused ? 0.3 : 0.08}
             strokeWidth="0.8"
             className="transition-[fill,fill-opacity,stroke-opacity] duration-300"
           />

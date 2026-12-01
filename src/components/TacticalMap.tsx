@@ -2928,7 +2928,7 @@ export default function TacticalMap({
                               : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/70'
                           }`}
                         >
-                          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: f.color }} />
+                          <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: `var(--color-country-${f.id}, var(--color-country-ronin))` }} />
                           <span>{f.name.slice(0, 2)}</span>
                           <span className="font-mono text-[9.5px] text-slate-500 tabular-nums">{cityCount}</span>
                         </button>
@@ -2947,7 +2947,7 @@ export default function TacticalMap({
                             : 'text-slate-500 hover:text-slate-300 hover:bg-slate-900/70'
                         }`}
                       >
-                        <span className="w-2 h-2 rounded-full bg-slate-500 shrink-0" />
+                        <span className="w-2 h-2 rounded-full bg-country-ronin shrink-0" />
                         <span>中立</span>
                         <span className="font-mono text-[9.5px] text-slate-600 tabular-nums">{neutralMapCityCount}</span>
                       </button>
@@ -3617,6 +3617,7 @@ export default function TacticalMap({
               {CITIES.map(city => {
                 const controllerId = cityOwnership[city.id] || 'ronin';
                 const faction = FACTIONS.find(f => f.id === controllerId) || FACTIONS[5];
+                const countryColor = `var(--color-country-${controllerId}, var(--color-country-ronin))`;
                 const isSelected = selectedCity.id === city.id;
                 const isMetropolis = city.tier === 'metropolis';
                 const typeMeta = CITY_TYPE_META[city.cityType];
@@ -3661,7 +3662,7 @@ export default function TacticalMap({
                             width: `${sizeMeta.ringPx}px`,
                             height: `${sizeMeta.ringPx}px`,
                             border: `1.5px solid ${
-                              isOrig ? '#10b981' : isTarg ? '#f43f5e' : isSelected ? '#fbbf24' : faction.color
+                              isOrig ? '#10b981' : isTarg ? '#f43f5e' : isSelected ? '#fbbf24' : countryColor
                             }`,
                           }}
                         />
@@ -3678,7 +3679,7 @@ export default function TacticalMap({
                         style={{
                           width: `${sizeMeta.dotPx}px`,
                           height: `${sizeMeta.dotPx}px`,
-                          borderColor: isSelected ? '#fbbf24' : faction.color,
+                          borderColor: isSelected ? '#fbbf24' : countryColor,
                         }}
                       >
                         <CityTypeIcon

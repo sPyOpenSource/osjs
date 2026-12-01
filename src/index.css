@@ -13,31 +13,32 @@
   --color-trade-accent: #fbbf24;
   --color-trade-success: #6ee7b7;
   --color-trade-error: #fda4af;
-  --color-map-territory-border: #d9e2ec;
-  --color-country-shu: #10b981;
-  --color-country-wei: #3b82f6;
-  --color-country-wu: #ef4444;
-  --color-country-lubu: #a855f7;
-  --color-country-yuanshao: #eab308;
-  --color-country-rome: #dc2626;
-  --color-country-macedon: #0284c7;
-  --color-country-persia: #0d9488;
-  --color-country-kushan: #d97706;
-  --color-country-yamatai: #db2777;
-  --color-country-carthage: #92400e;
-  --color-country-steppe: #4f46e5;
-  --color-country-france: #1e40af;
-  --color-country-russia: #15803d;
-  --color-country-wuzhou: #be185d;
-  --color-country-qing: #d97706;
-  --color-country-qin: #1e293b;
-  --color-country-tang: #ea580c;
-  --color-country-ming: #b91c1c;
-  --color-country-america: #2563eb;
-  --color-country-germany: #475569;
-  --color-country-europe: #0284c7;
-  --color-country-netherlands: #ea580c;
-  --color-country-ronin: #6b7280;
+  --color-map-territory-border: #e6eef2;
+  /* Categorical cartographic palette: separate hue and lightness, not shade ramps. */
+  --color-country-shu: #40c79a;
+  --color-country-wei: #559be8;
+  --color-country-wu: #ee6677;
+  --color-country-lubu: #b58be2;
+  --color-country-yuanshao: #e4c653;
+  --color-country-rome: #d65e45;
+  --color-country-macedon: #82c9ee;
+  --color-country-persia: #32a9a4;
+  --color-country-kushan: #ca9852;
+  --color-country-yamatai: #e88cbe;
+  --color-country-carthage: #acb86b;
+  --color-country-steppe: #7884cf;
+  --color-country-france: #65c8b0;
+  --color-country-russia: #e77970;
+  --color-country-wuzhou: #bd6c9c;
+  --color-country-qing: #c9ad78;
+  --color-country-qin: #a9b5c2;
+  --color-country-tang: #f2a46c;
+  --color-country-ming: #c98d84;
+  --color-country-america: #6caee6;
+  --color-country-germany: #b4a0d6;
+  --color-country-europe: #e5cb68;
+  --color-country-netherlands: #ed9851;
+  --color-country-ronin: #84919d;
 }
 
 /* Custom visual theme additions */

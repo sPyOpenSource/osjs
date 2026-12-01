@@ -348,8 +348,8 @@ export default function ProtagonistProfile({
     for (const other of factions) {
       if (other.id === playerF || other.id === 'ronin') continue;
       const key = playerF < other.id ? `${playerF}:${other.id}` : `${other.id}:${playerF}`;
-      if (diplomacyState.alliances[key]) alliances += 1;
-      if (diplomacyState.tradePacts[key]) tradePacts += 1;
+      if (diplomacyState.alliances.includes(key)) alliances += 1;
+      if (diplomacyState.tradePacts.includes(key)) tradePacts += 1;
     }
     return { alliances, tradePacts };
   }, [diplomacyState, factions, protagonist.factionId]);

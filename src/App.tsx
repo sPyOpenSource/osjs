@@ -273,24 +273,26 @@ export default function App() {
 
     if (r.xp) grantBattleXp(r.xp);
 
-    if (r.officerIds?.length) {
+    const rewardOfficerIds = r.officerIds;
+    if (rewardOfficerIds?.length) {
       setParty(prev => {
         const ids = [...prev.companionIds];
-        for (const oid of r.officerIds) {
+        for (const oid of rewardOfficerIds) {
           if (oid !== prev.protagonistId && !ids.includes(oid) && ids.length < 4) ids.push(oid);
         }
         return { ...prev, companionIds: ids };
       });
-      setRpgLog(prev => [`【任务奖励】新武将加入：${r.officerIds.join('、')}`, ...prev].slice(0, 50));
+      setRpgLog(prev => [`【任务奖励】新武将加入：${rewardOfficerIds.join('、')}`, ...prev].slice(0, 50));
     }
 
-    if (r.equipment) {
+    const rewardEquipment = r.equipment;
+    if (rewardEquipment) {
       setPartyEquipment(prev => {
         const owned = [...(prev[party.protagonistId] ?? [])];
-        if (owned.some(e => e.id === r.equipment.id)) return prev;
-        return { ...prev, [party.protagonistId]: [...owned, r.equipment] };
+        if (owned.some(e => e.id === rewardEquipment.id)) return prev;
+        return { ...prev, [party.protagonistId]: [...owned, rewardEquipment] };
       });
-      setRpgLog(prev => [`【任务奖励】装备获得：${r.equipment.name}（已加入背包）`, ...prev].slice(0, 50));
+      setRpgLog(prev => [`【任务奖励】装备获得：${rewardEquipment.name}（已加入背包）`, ...prev].slice(0, 50));
     }
   }, [ALL_QUESTS, questStates, party, rpgCharacters, grantBattleXp]);
 

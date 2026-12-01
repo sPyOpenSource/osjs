@@ -12,6 +12,7 @@ import HistoricalDisastersPanel from './HistoricalDisastersPanel';
 import WorldSituation2026 from './WorldSituation2026';
 import PeopleMigrationsPanel from './PeopleMigrationsPanel';
 import Scene3DViewer from './Scene3DViewer';
+import PoliticalTerritories from './PoliticalTerritories';
 import { AlertActiveDisaster } from './Alerts';
 import Button from './Button';
 import {
@@ -3040,6 +3041,9 @@ export default function TacticalMap({
               {/* Ambient map grid and continental vector geometry */}
               <svg className="absolute inset-0 w-full h-full text-slate-900 pointer-events-none" viewBox="0 0 1000 620" xmlns="http://www.w3.org/2000/svg">
                 <defs>
+                  <clipPath id="campaign-land-clip">
+                    <use href="#campaign-landmass" />
+                  </clipPath>
                   {/* Grid */}
                   <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
                     <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" strokeWidth="0.5" opacity="0.12" />
@@ -3122,12 +3126,14 @@ export default function TacticalMap({
                 <rect width="100%" height="100%" fill="url(#grid)" />
 
                 {/* Eurasian Continental Landmass Silhouette */}
-                <path 
+                <path id="campaign-landmass"
                   d="M 45 340 Q 60 280 85 240 Q 115 210 145 180 Q 165 140 230 100 Q 320 80 430 65 Q 600 55 780 50 Q 880 50 950 60 Q 970 85 940 120 Q 900 150 875 190 Q 860 220 850 250 Q 820 255 790 270 Q 770 290 805 320 Q 825 360 815 410 Q 795 440 765 470 Q 735 500 725 550 Q 720 590 695 615 Q 675 605 660 560 Q 630 500 580 460 Q 550 430 535 440 Q 515 520 485 590 Q 455 540 435 470 Q 420 440 380 425 Q 350 470 330 515 Q 300 500 280 480 Q 275 420 260 380 Q 235 370 200 380 Q 160 395 125 365 Q 75 368 45 340 Z" 
                   fill="url(#landGrad)" 
                   stroke="#1e293b" 
                   strokeWidth="1.2" 
                 />
+
+                <PoliticalTerritories cities={CITIES} ownership={cityOwnership} factionFilter={selectedFactionFilter} />
 
                 {/* Inland Seas and Major Water Bodies */}
                 {/* Mediterranean Sea */}

@@ -1154,6 +1154,9 @@ describe('WarMode Clash of Clans Village Raid', () => {
         defenderFaction={FACTIONS[1]}
         attackingOfficer={officers[1]}
         defendingOfficer={officers[3]}
+        originCityTroops={35000}
+        attackingTroops={12000}
+        defendingTroops={26000}
         weatherId="sunny"
         soundEnabled={false}
         onBattleComplete={noop}
@@ -1162,6 +1165,9 @@ describe('WarMode Clash of Clans Village Raid', () => {
     );
 
     assert.ok(html.includes('id="war-mode-panel"'), 'expected #war-mode-panel');
+    assert.ok(html.includes('data-testid="war-attacking-troops"'), 'expected chosen attacking city troops');
+    assert.ok(html.includes('攻方出兵 12,000'), 'expected the chosen 12,000 attacking troops');
+    assert.ok(html.includes('守方兵力 26,000'), 'expected the target city 26,000 defenders');
     assert.ok(html.includes('data-testid="coc-battlefield-column"'), 'expected CoC middle battlefield column');
     assert.ok(html.includes('data-testid="coc-raid-hud"'), 'expected CoC raid HUD');
     assert.ok(html.includes('data-testid="coc-stars-meter"'), 'expected 3-star raid meter');
@@ -1197,6 +1203,7 @@ describe('WarMode Clash of Clans Village Raid', () => {
       />,
     );
     assert.ok(mapHtml.includes('id="btn-launch-exp"'), 'expected #btn-launch-exp button');
+    assert.ok(mapHtml.includes('id="input-exp-troops"'), 'expected city-capped attacking troop input');
     assert.ok(mapHtml.includes('发兵会战'), 'expected hostile faction button label 发兵会战');
 
     // Switching TacticalMap to war-mode renders WarMode panel for the fighting factions
@@ -1224,6 +1231,9 @@ describe('WarMode Clash of Clans Village Raid', () => {
         defenderFaction={FACTIONS[1]}
         attackingOfficer={officers[1]}
         defendingOfficer={officers[3]}
+        originCityTroops={35000}
+        attackingTroops={12000}
+        defendingTroops={26000}
         weatherId="sunny"
         soundEnabled={false}
         initialPhase="victory"
@@ -1244,6 +1254,9 @@ describe('WarMode Clash of Clans Village Raid', () => {
         defenderFaction={FACTIONS[1]}
         attackingOfficer={officers[1]}
         defendingOfficer={officers[3]}
+        originCityTroops={35000}
+        attackingTroops={12000}
+        defendingTroops={26000}
         playerFactionId={FACTIONS[1].id}
         weatherId="sunny"
         soundEnabled={false}
@@ -1277,6 +1290,9 @@ describe('WarMode Clash of Clans Village Raid', () => {
         defenderFaction={FACTIONS[0]}
         attackingOfficer={officers[3]}
         defendingOfficer={officers[1]}
+        originCityTroops={50000}
+        attackingTroops={20000}
+        defendingTroops={35000}
         playerFactionId={FACTIONS[0].id}
         weatherId="sunny"
         soundEnabled={false}

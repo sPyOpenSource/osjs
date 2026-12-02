@@ -24,6 +24,7 @@ import {
   triggerWarRefugeeWave,
 } from '../utils/migrations';
 import { executeTrade } from '../utils/trade';
+import { clampAttackingTroops, createCityTroopLedger } from '../utils/warTroops';
 import { createCountryDebts, changeCountryDebt } from '../utils/debt';
 import { DiplomacyState, hasTradePact } from '../utils/diplomacy';
 import {
@@ -274,6 +275,8 @@ export interface ActiveWarBattle {
   attackingOfficerId: string | null;
   defendingOfficerId: string | null;
   autoDeploy: boolean;
+  /** Committed soldiers, already capped to the origin city's garrison. */
+  attackingTroops?: number;
   triggerSource: 'manual' | 'autoplay' | 'rivals' | 'counterattack';
 }
 
@@ -663,6 +666,7 @@ interface TacticalMapProps {
   onSetCurrentCity?: (cityName: string) => void;
   playerGold?: number;
   onGoldChange?: React.Dispatch<React.SetStateAction<number>>;
+  cityTroops?: Record<string, number>;
   diplomacyState?: DiplomacyState;
   seasonId?: SeasonId;
   weatherId?: WeatherId;
@@ -701,6 +705,7 @@ export default function TacticalMap({
   onSetCurrentCity,
   playerGold: controlledPlayerGold,
   onGoldChange,
+  cityTroops: controlledCityTroops,
   diplomacyState,
   seasonId: controlledSeasonId,
   weatherId: controlledWeatherId,
@@ -793,6 +798,9 @@ export default function TacticalMap({
     reasonLabel: string;
   } | null>(null);
 
+  const [fallbackCityTroops] = useState<Record<string, number>>(() => createCityTroopLedger(CITIES));
+  const cityTroops = controlledCityTroops ?? fallbackCityTroops;
+
   // City View / Interior Facility states
   const [selectedFacility, setSelectedFacility] = useState<'palace' | 'market' | 'tavern' | 'barracks' | 'gate'>('palace');
   const [hoveredFacility, setHoveredFacility] = useState<'palace' | 'market' | 'tavern' | 'barracks' | 'gate' | null>(null);
@@ -870,6 +878,7 @@ export default function TacticalMap({
     selectedScenario.id === 'present' ? 'pontic_steppe' : selectedScenario.id === 'coalition' ? 'beiping' : 'hanzhong'
   );
   const [selectedGeneralId, setSelectedGeneralId] = useState<string>('');
+  const [expeditionTroopCount, setExpeditionTroopCount] = useState<number>(10000);
   
   // Expedition execution states
   const [isExpeditionRunning, setIsExpeditionRunning] = useState(false);
@@ -1220,6 +1229,12 @@ export default function TacticalMap({
     ? (cityOwnership[effectiveExpeditionOriginId] || 'ronin')
     : (ownFactionId || 'ronin');
   const leadersAvailable = officers.filter(o => o.factionId === originControllerId);
+  const originAvailableTroops = cityTroops[effectiveExpeditionOriginId] ?? 0;
+  const selectedAttackingTroops = clampAttackingTroops(expeditionTroopCount, originAvailableTroops);
+
+  useEffect(() => {
+    setExpeditionTroopCount(Math.min(10000, cityTroops[effectiveExpeditionOriginId] ?? 0));
+  }, [effectiveExpeditionOriginId]);
 
   useEffect(() => {
     const battleAttacker = activeWarBattle?.attackerFactionId ?? originControllerId;
@@ -1827,8 +1842,18 @@ export default function TacticalMap({
     attackingOfficerId,
     defendingOfficerId,
     autoDeploy = false,
+    attackingTroops,
     triggerSource = 'manual',
   }: Omit<ActiveWarBattle, 'nonce'>) => {
+    const originAvailable = cityTroops[originCityId] ?? 0;
+    const committedTroops = clampAttackingTroops(attackingTroops ?? originAvailable, originAvailable);
+    if (committedTroops <= 0) {
+      setInteriorLogs(prev => [
+        '【发兵限制】起源城池无可出战兵力，请先补充驻兵后再发起会战。',
+        ...prev,
+      ].slice(0, 40));
+      return;
+    }
     const playerInvolved = isPlayerFactionInBattle({
       attackerFactionId,
       defenderFactionId,
@@ -1897,6 +1922,7 @@ export default function TacticalMap({
       attackingOfficerId,
       defendingOfficerId,
       autoDeploy,
+      attackingTroops: committedTroops,
       triggerSource,
     });
     setMapTab('war-mode');
@@ -2280,7 +2306,7 @@ export default function TacticalMap({
     origId: string,
     targId: string,
     genId: string,
-    options?: { autoDeploy?: boolean; triggerSource?: 'manual' | 'autoplay' | 'rivals' },
+    options?: { autoDeploy?: boolean; attackingTroops?: number; triggerSource?: 'manual' | 'autoplay' | 'rivals' },
   ) => {
     if (origId === targId) {
       alert('请选择不同的起源地与目的地，大军无法在同地远征调配！');
@@ -2311,6 +2337,7 @@ export default function TacticalMap({
         attackingOfficerId: genId || officers.find(o => o.factionId === origOwner)?.id || null,
         defendingOfficerId: defenderOfficer?.id ?? null,
         autoDeploy: Boolean(options?.autoDeploy),
+        attackingTroops: options?.attackingTroops,
         triggerSource: options?.triggerSource ?? 'manual',
       });
       return;
@@ -2614,6 +2641,7 @@ export default function TacticalMap({
     if (!effectiveExpeditionOriginId || !effectiveExpeditionTargetId) return;
     executeExpedition(effectiveExpeditionOriginId, effectiveExpeditionTargetId, selectedGeneralId, {
       autoDeploy: autoPlay,
+      attackingTroops: selectedAttackingTroops,
       triggerSource: autoPlay ? 'autoplay' : 'manual',
     });
   };
@@ -5060,6 +5088,12 @@ export default function TacticalMap({
                 ? officers.find(o => o.id === battleDefendingOfficerId)
                 : officers.filter(o => o.factionId === battleDefenderFactionId)[0]) || null
             }
+            originCityTroops={cityTroops[battleOriginId] ?? 0}
+            attackingTroops={clampAttackingTroops(
+              activeWarBattle?.attackingTroops ?? expeditionTroopCount,
+              cityTroops[battleOriginId] ?? 0,
+            )}
+            defendingTroops={cityTroops[battleTargetId] ?? 0}
             targetCityDefense={cityStats[battleTargetId]?.defense ?? 70}
             playerFactionId={ownFactionId || playerFactionId}
             weatherId={weatherId}
@@ -5469,7 +5503,7 @@ export default function TacticalMap({
             </div>
 
             <form onSubmit={handleLaunchExpedition} className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
-              <div className="md:col-span-3">
+              <div className="md:col-span-2">
                 <label className="text-[10px] font-mono text-slate-400 block mb-1">
                   出发地{ownFactionId ? ` (${ownCities.length})` : ''}
                 </label>
@@ -5502,7 +5536,7 @@ export default function TacticalMap({
                 </select>
               </div>
 
-              <div className="md:col-span-3">
+              <div className="md:col-span-2">
                 <label className="text-[10px] font-mono text-slate-400 block mb-1">
                   目标地{effectiveExpeditionOriginId ? ` (${nearbyTargetCities.length})` : ''}
                 </label>
@@ -5535,7 +5569,7 @@ export default function TacticalMap({
                 </select>
               </div>
 
-              <div className="md:col-span-3">
+              <div className="md:col-span-2">
                 <label className="text-[10px] font-mono text-slate-400 block mb-1">主帅</label>
                 {leadersAvailable.length > 0 ? (
                   <select
@@ -5558,11 +5592,32 @@ export default function TacticalMap({
                 )}
               </div>
 
+              <div className="md:col-span-3">
+                <label htmlFor="input-exp-troops" className="text-[10px] font-mono text-slate-400 block mb-1">
+                  出兵兵力（城驻 {originAvailableTroops.toLocaleString()}）
+                </label>
+                <input
+                  id="input-exp-troops"
+                  type="number"
+                  min={0}
+                  max={originAvailableTroops}
+                  step={1000}
+                  value={selectedAttackingTroops}
+                  onChange={e => setExpeditionTroopCount(Number(e.target.value))}
+                  disabled={isExpeditionRunning || originAvailableTroops <= 0}
+                  className="w-full bg-slate-900 border border-slate-800 text-slate-100 rounded-xl px-2.5 py-2 text-xs font-mono disabled:opacity-50"
+                  aria-describedby="exp-troops-limit"
+                />
+                <span id="exp-troops-limit" className="sr-only">
+                  出兵数量不能超过出发城池的驻兵数量
+                </span>
+              </div>
+
               <div className="md:col-span-3 flex gap-2">
                 <button
                   id="btn-launch-exp"
                   type="submit"
-                  disabled={isExpeditionRunning || leadersAvailable.length === 0 || !effectiveExpeditionTargetId}
+                  disabled={isExpeditionRunning || leadersAvailable.length === 0 || !effectiveExpeditionTargetId || selectedAttackingTroops <= 0}
                   className="flex-1 bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 text-xs font-black py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <Play size={12} fill="currentColor" />
@@ -5586,6 +5641,7 @@ export default function TacticalMap({
                         attackerFactionId: originControllerId,
                         defenderFactionId: cityOwnership[effectiveExpeditionTargetId] || 'ronin',
                         attackingOfficerId: selectedGeneralId || null,
+                        attackingTroops: selectedAttackingTroops,
                         defendingOfficerId:
                           officers.find(
                             o => o.factionId === (cityOwnership[effectiveExpeditionTargetId] || 'ronin'),
@@ -5594,7 +5650,7 @@ export default function TacticalMap({
                         triggerSource: 'manual',
                       })
                     }
-                    disabled={isExpeditionRunning || leadersAvailable.length === 0}
+                    disabled={isExpeditionRunning || leadersAvailable.length === 0 || selectedAttackingTroops <= 0}
                     title="亲自指挥攻城（进入会战）"
                     className="bg-[linear-gradient(135deg,#e11d48,_#be123c)] hover:bg-[linear-gradient(135deg,#f43f5e,_#e11d48)] disabled:opacity-45 text-slate-50 text-xs font-black py-2 px-3 rounded-xl transition flex items-center justify-center gap-1 cursor-pointer border border-rose-500/30 whitespace-nowrap"
                   >

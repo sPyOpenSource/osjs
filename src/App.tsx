@@ -24,6 +24,7 @@ import AdvisorChatPanel from './components/AdvisorChatPanel';
 import OfficerSpotlight from './components/OfficerSpotlight';
 import { getSpotlightOfficerCandidates, pickNonSelfOfficer } from './utils/personality';
 import { resolveOfficerCityName } from './utils/officerCity';
+import { createCityTroopLedger } from './utils/warTroops';
 import {
   createInitialDiplomacyState,
   executeEnvoyMission,
@@ -106,6 +107,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<'roster' | 'creator' | 'bonds' | 'map' | 'duel' | 'affairs' | 'diplomacy' | 'viewer3d'>('roster');
   const [advisorOpen, setAdvisorOpen] = useState(true);
   const [playerGold, setPlayerGold] = useState<number>(1500);
+  const [cityTroops] = useState<Record<string, number>>(() => createCityTroopLedger(CITIES));
   const [diplomacyState, setDiplomacyState] = useState<DiplomacyState>(() => createInitialDiplomacyState(FACTIONS));
   const [activeAlertDisaster, setActiveAlertDisaster] = useState<AlertActiveDisaster | null>(null);
   const [requestedMapTab, setRequestedMapTab] = useState<{
@@ -1936,6 +1938,7 @@ export default function App() {
                   onCompleteQuestObjective={completeQuestObjective}
                   playerGold={playerGold}
                   onGoldChange={setPlayerGold}
+                  cityTroops={cityTroops}
                   diplomacyState={diplomacyState}
                   seasonId={currentSeason.id}
                   weatherId={weatherId}
@@ -2060,6 +2063,7 @@ export default function App() {
                   isActiveTab={activeTab === 'affairs'}
                   playerFactionId={myFactionId}
                   playerFactionName={myFactionName}
+                  cityTroops={cityTroops[CITIES.find(city => city.name === currentCityId)?.id ?? '']}
                 />
               );
             })()}

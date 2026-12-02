@@ -59,6 +59,8 @@ interface InternalAffairsProps {
   playerFactionId?: string;
   /** Optional display name of the player's current faction. */
   playerFactionName?: string;
+  /** Shared map garrison for the current city, when that city exists on the campaign map. */
+  cityTroops?: number;
 }
 
 // Configuration for tasks with detailed mathematical formulas and descriptions
@@ -156,7 +158,8 @@ export default function InternalAffairs({
   onSetCurrentCity,
   isActiveTab = false,
   playerFactionId,
-  playerFactionName
+  playerFactionName,
+  cityTroops,
 }: InternalAffairsProps) {
   // Restrict assignable officers to the player's current faction when specified
   const factionOfficers = useMemo(() => {
@@ -202,6 +205,11 @@ export default function InternalAffairs({
       : -1;
   const initialCityIndex = resolvedCityIndex >= 0 ? resolvedCityIndex : 0;
   const [cityState, setCityState] = useState<CityAffairsState>(PRESET_CITIES[initialCityIndex]);
+
+  useEffect(() => {
+    if (cityTroops === undefined) return;
+    setCityState(prev => (prev.troops === cityTroops ? prev : { ...prev, troops: cityTroops }));
+  }, [cityTroops]);
 
   // Active city pill index, driven by the canonical currentCityId prop (fall back to initial).
   const activeCityIndex = currentCityId

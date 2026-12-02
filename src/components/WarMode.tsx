@@ -12,6 +12,7 @@ import {
 import { Officer, Faction } from '../types';
 import { applySeasonalOfficerModifiers, SEASONS, SeasonId } from '../utils/seasons';
 import { evaluateWarSiegeOutcome } from '../utils/cityPolitics';
+import { createAttackerDeckCounts, getDefenderGuardCount } from '../utils/warTroops';
 import {
   playMoveSound as playUnifiedMoveSound,
   playClashSound as playUnifiedClashSound,
@@ -40,6 +41,9 @@ interface WarModeProps {
   defenderFaction: Faction;
   attackingOfficer: Officer | null;
   defendingOfficer: Officer | null;
+  originCityTroops: number;
+  attackingTroops: number;
+  defendingTroops: number;
   targetCityDefense?: number;
   playerFactionId?: string;
   weatherId: 'sunny' | 'rainy' | 'heavy_rain' | 'windy' | 'foggy' | 'dense_fog' | 'snow';
@@ -548,6 +552,7 @@ function createDefenderGarrison(
   defendingOfficer: Officer | null,
   defenderFactionId: string,
   targetCityDefense = 70,
+  defendingTroops = 0,
 ): DefenderUnit[] {
   const clampedDefense = Math.max(20, Math.min(100, targetCityDefense));
   const defScale = 0.72 + (clampedDefense / 100) * 0.68;
@@ -558,7 +563,7 @@ function createDefenderGarrison(
   const mult = defScale * officerDefMod;
   const units: DefenderUnit[] = [];
 
-  if (defendingOfficer) {
+  if (defendingOfficer && defendingTroops > 0) {
     const heroHp = Math.round((560 + defLdr * 4) * defScale);
     units.push({
       id: 'dg_hero',
@@ -579,14 +584,7 @@ function createDefenderGarrison(
     });
   }
 
-  const guardCount =
-    defenderFactionId === 'ronin'
-      ? 1
-      : clampedDefense >= 82
-      ? 4
-      : clampedDefense >= 65
-      ? 3
-      : 2;
+  const guardCount = getDefenderGuardCount(defendingTroops);
 
   for (let i = 0; i < guardCount; i++) {
     const guardHp = Math.round(220 * defScale);
@@ -595,8 +593,8 @@ function createDefenderGarrison(
       kind: 'guard',
       name: defenderFactionId === 'ronin' ? '乡勇守卒' : '守城精锐',
       icon: '🛡️',
-      x: 52 + (i % 2) * 8,
-      y: 38 + i * 7,
+      x: 48 + (i % 3) * 8,
+      y: 34 + (Math.floor(i / 3) % 5) * 8,
       hp: guardHp,
       maxHp: guardHp,
       dps: Math.round(22 * mult),
@@ -618,11 +616,19 @@ function createInitialSim(
   defenderFactionId: string,
   seasonDefenseBonus: number,
   targetCityDefense: number,
+  attackingTroops: number,
+  defendingTroops: number,
+  hasAttackingOfficer: boolean,
   initialPhase: 'fighting' | 'victory' | 'defeat',
 ): RaidSim {
   return {
     troops: [],
-    defenders: createDefenderGarrison(defendingOfficer, defenderFactionId, targetCityDefense),
+    defenders: createDefenderGarrison(
+      defendingOfficer,
+      defenderFactionId,
+      targetCityDefense,
+      defendingTroops,
+    ),
     buildings: createVillageBuildings(
       targetCityName,
       defendingOfficer,
@@ -631,15 +637,7 @@ function createInitialSim(
     ),
     spells: [],
     projectiles: [],
-    deckCounts: {
-      barbarian: 10,
-      archer: 8,
-      giant: 4,
-      wall_breaker: 3,
-      hero: 1,
-      rage_spell: 2,
-      heal_spell: 1,
-    },
+    deckCounts: createAttackerDeckCounts(attackingTroops, hasAttackingOfficer),
     heroDeployed: false,
     heroAbilityUsed: false,
     raidStarted: false,
@@ -681,6 +679,9 @@ export default function WarMode({
   defenderFaction,
   attackingOfficer,
   defendingOfficer,
+  originCityTroops,
+  attackingTroops,
+  defendingTroops,
   targetCityDefense = 70,
   playerFactionId,
   weatherId,
@@ -717,6 +718,9 @@ export default function WarMode({
         defenderFaction.id,
         activeSeason.tacticalModifiers.defenseBonus,
         targetCityDefense,
+        attackingTroops,
+        defendingTroops,
+        Boolean(attackingOfficer),
         initialPhase,
       ),
     [
@@ -725,6 +729,9 @@ export default function WarMode({
       defenderFaction.id,
       activeSeason.tacticalModifiers.defenseBonus,
       targetCityDefense,
+      attackingTroops,
+      defendingTroops,
+      attackingOfficer,
       initialPhase,
     ],
   );
@@ -742,6 +749,7 @@ export default function WarMode({
   const [screenShake, setScreenShake] = useState<'none' | 'light' | 'heavy'>('none');
   const [battleLogs, setBattleLogs] = useState<string[]>([
     `🏰 部落突袭展开！[${attackerFaction.name}] ${attackingOfficer?.name || '攻城主帅'} 兵临 [${targetCity.name}] 营寨外围！`,
+    `⚔️ 兵力对照：${originCity.name} 驻兵 ${originCityTroops.toLocaleString()}，本次出兵 ${attackingTroops.toLocaleString()}；${targetCity.name} 守军 ${defendingTroops.toLocaleString()}。`,
     `${activeSeason.icon} 节令 [${activeSeason.name}]：${activeSeason.tacticalSummary}`,
     `🎯 胜负规则：攻破 [${targetCity.name}] 主城大本营即夺得城池；大本营未破则由 [${defenderFaction.name}] 守住城池！`,
   ]);
@@ -791,6 +799,9 @@ export default function WarMode({
       defenderFaction.id,
       activeSeason.tacticalModifiers.defenseBonus,
       targetCityDefense,
+      attackingTroops,
+      defendingTroops,
+      Boolean(attackingOfficer),
       'fighting',
     );
     simRef.current = fresh;
@@ -1542,6 +1553,14 @@ export default function WarMode({
             <h2 className="text-sm font-serif font-black text-slate-100 mt-0.5 leading-relaxed">
               实时点兵破寨：{attackingOfficer?.name || '攻城主帅'} 强袭 {defendingOfficer?.name || '守城宿将'} 营盘
             </h2>
+            <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[10px] font-mono">
+              <span data-testid="war-attacking-troops" className="text-emerald-300">
+                攻方出兵 {attackingTroops.toLocaleString()} / {originCity.name} 驻兵 {originCityTroops.toLocaleString()}
+              </span>
+              <span data-testid="war-defending-troops" className="text-rose-300">
+                守方兵力 {defendingTroops.toLocaleString()}（{targetCity.name}）
+              </span>
+            </div>
           </div>
         </div>
 

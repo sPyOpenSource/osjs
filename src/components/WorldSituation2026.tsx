@@ -146,7 +146,7 @@ export default function WorldSituation2026({
       <div className="world2026-section">
         <div className="world2026-section-head">
           <h3>
-            <Scale size={16} /> 2026 核心双边关系轴心与通商政策
+            <Scale size={16} /> 核心双边关系轴心与通商政策
           </h3>
           <span className="trade-muted">实时联动「全球贸易」运费倍率与双边制裁禁运</span>
         </div>
@@ -181,7 +181,7 @@ export default function WorldSituation2026({
       <div className="world2026-section">
         <div className="world2026-section-head">
           <h3>
-            <AlertTriangle size={16} /> 2026 地缘危机推演与外交抉择
+            <AlertTriangle size={16} /> 地缘危机推演与外交抉择
           </h3>
           <span className="trade-muted">随顶部历史时钟推进逐月触发，每次响应将永久改写大国稳定与关系</span>
         </div>

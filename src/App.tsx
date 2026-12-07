@@ -111,9 +111,12 @@ export default function App() {
   const [diplomacyState, setDiplomacyState] = useState<DiplomacyState>(() => createInitialDiplomacyState(FACTIONS));
   const [activeAlertDisaster, setActiveAlertDisaster] = useState<AlertActiveDisaster | null>(null);
   const [requestedMapTab, setRequestedMapTab] = useState<{
-    tab: 'svg-map' | 'cities-all' | 'city-view' | 'war-mode' | 'global-trade' | 'disasters' | 'migrations' | 'world-2026' | '3d-viewer';
+    tab: 'svg-map' | 'cities-all' | 'city-view' | 'war-mode' | 'global-trade' | 'diplomacy' | 'disasters' | 'migrations' | 'world-2026' | '3d-viewer';
     nonce: number;
   } | undefined>(undefined);
+  const [currentMapTab, setCurrentMapTab] = useState<
+    'svg-map' | 'cities-all' | 'city-view' | 'war-mode' | 'global-trade' | 'diplomacy' | 'disasters' | 'migrations' | 'world-2026' | '3d-viewer'
+  >('svg-map');
   const [activeCoupChallenge, setActiveCoupChallenge] = useState<CoupChallenge | null>(null);
   const [latestCoupResolution, setLatestCoupResolution] = useState<CoupResolution | null>(null);
 
@@ -1405,7 +1408,26 @@ export default function App() {
       <main className="game-workspace">
         <GameNavigation
           activeTab={activeTab}
-          onSelect={(tab) => { if (soundEnabled) playClickSound(); setActiveTab(tab); }}
+          activeMapTab={currentMapTab}
+          currentCityName={currentCityId}
+          onSelect={(tab) => {
+            if (soundEnabled) playClickSound();
+            setActiveTab(tab);
+            if (tab === 'map' && currentMapTab === 'city-view') {
+              setRequestedMapTab(prev => ({
+                tab: 'svg-map',
+                nonce: (prev?.nonce ?? 0) + 1,
+              }));
+            }
+          }}
+          onSelectCityView={() => {
+            if (soundEnabled) playClickSound();
+            setActiveTab('map');
+            setRequestedMapTab(prev => ({
+              tab: 'city-view',
+              nonce: (prev?.nonce ?? 0) + 1,
+            }));
+          }}
           year={gameYear}
           month={gameMonth}
           xun={gameXun}
@@ -1940,11 +1962,14 @@ export default function App() {
                   onGoldChange={setPlayerGold}
                   cityTroops={cityTroops}
                   diplomacyState={diplomacyState}
+                  onExecuteDiplomacyMission={handleExecuteDiplomacyMission}
+                  onCancelDiplomaticPact={handleCancelDiplomaticPact}
                   seasonId={currentSeason.id}
                   weatherId={weatherId}
                   onWeatherChange={setWeatherId}
                   onBattleActiveChange={setInSiegeBattle}
                   requestedMapTab={requestedMapTab}
+                  onMapTabChange={setCurrentMapTab}
                   onActiveDisasterChange={setActiveAlertDisaster}
                   onStartCoupDuel={(challenge) => {
                     setActiveCoupChallenge(challenge);

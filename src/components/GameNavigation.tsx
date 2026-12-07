@@ -1,5 +1,5 @@
 import React from 'react';
-import { Map, Users, Building2, Heart, UserPlus, Swords, Handshake, Pause, Play, SkipForward, Box } from 'lucide-react';
+import { Map, Users, Building2, Heart, Home, Swords, Pause, Play, SkipForward, Box } from 'lucide-react';
 import Button from './Button';
 import { SEASONS, SeasonId, SeasonalWeatherId } from '../utils/seasons';
 
@@ -7,6 +7,9 @@ type Tab = 'roster' | 'creator' | 'bonds' | 'map' | 'duel' | 'affairs' | 'diplom
 interface Props {
   activeTab: Tab;
   onSelect: (tab: Tab) => void;
+  activeMapTab?: string;
+  currentCityName?: string;
+  onSelectCityView?: () => void;
   year: number;
   month: number;
   xun: number;
@@ -33,30 +36,103 @@ const WEATHER_BADGE: Record<SeasonalWeatherId, string> = {
 export default function GameNavigation(props: Props) {
   const season = props.seasonId ? SEASONS[props.seasonId] : undefined;
   const weatherLabel = props.weatherId ? WEATHER_BADGE[props.weatherId] : undefined;
+  const primaryTabs = [
+    { id: 'map', label: '外交', icon: Map },
+  ] as const;
+  const isCityViewActive = props.activeTab === 'map' && props.activeMapTab === 'city-view';
+  const isCityGroupActive =
+    isCityViewActive || props.activeTab === 'affairs' || props.activeTab === 'viewer3d';
+  const cityGroupTabs = [
+    {
+      id: 'affairs',
+      label: '内政',
+      icon: Building2,
+      isActive: props.activeTab === 'affairs',
+      onClick: () => props.onSelect('affairs'),
+    },
+    {
+      id: 'map-city-view',
+      label: props.currentCityName || '本城',
+      icon: Home,
+      isActive: isCityViewActive,
+      onClick: () => (props.onSelectCityView ? props.onSelectCityView() : props.onSelect('map')),
+    },
+    {
+      id: 'viewer3d',
+      label: '城池',
+      icon: Box,
+      isActive: props.activeTab === 'viewer3d',
+      onClick: () => props.onSelect('viewer3d'),
+    },
+  ] as const;
+  const officerGroupTabs = [
+    { id: 'bonds', label: '关系', icon: Heart },
+    { id: 'roster', label: '武将', icon: Users },
+    { id: 'duel', label: '单挑', icon: Swords },
+  ] as const;
+  const isOfficerGroupActive = officerGroupTabs.some(tab => tab.id === props.activeTab);
 
   return (
     <div className="game-navigation">
       <nav className="game-tabs" aria-label="游戏导航">
-        {([
-          { id: 'map', label: '地图', icon: Map },
-          { id: 'diplomacy', label: '外交', icon: Handshake },
-          { id: 'affairs', label: '内政', icon: Building2 },
-          { id: 'viewer3d', label: '城池', icon: Box },
-          { id: 'bonds', label: '关系', icon: Heart },
-          { id: 'roster', label: '武将', icon: Users },
-          { id: 'duel', label: '单挑', icon: Swords },
-        ] as const).map(({ id, label, icon: Icon }) => (
-          <Button
-            key={id}
-            id={`tab-${id}`}
-            aria-current={props.activeTab === id ? 'page' : undefined}
-            aria-pressed={props.activeTab === id}
-            onClick={() => props.onSelect(id)}
-          >
-            <Icon size={15} />
-            <span>{label}</span>
-          </Button>
-        ))}
+        {primaryTabs.map(({ id, label, icon: Icon }) => {
+          const isActive =
+            id === 'map'
+              ? props.activeTab === 'map' && props.activeMapTab !== 'city-view'
+              : props.activeTab === id;
+          return (
+            <Button
+              key={id}
+              id={`tab-${id}`}
+              aria-current={isActive ? 'page' : undefined}
+              aria-pressed={isActive}
+              onClick={() => props.onSelect(id)}
+            >
+              <Icon size={15} />
+              <span>{label}</span>
+            </Button>
+          );
+        })}
+        <div
+          id="tab-group-city"
+          className="game-tab-group"
+          role="group"
+          aria-label="城池与内政"
+          data-active={isCityGroupActive ? 'true' : 'false'}
+        >
+          {cityGroupTabs.map(({ id, label, icon: Icon, isActive, onClick }) => (
+            <Button
+              key={id}
+              id={`tab-${id}`}
+              aria-current={isActive ? 'page' : undefined}
+              aria-pressed={isActive}
+              onClick={onClick}
+            >
+              <Icon size={15} />
+              <span>{label}</span>
+            </Button>
+          ))}
+        </div>
+        <div
+          id="tab-group-officers"
+          className="game-tab-group"
+          role="group"
+          aria-label="武将与交互"
+          data-active={isOfficerGroupActive ? 'true' : 'false'}
+        >
+          {officerGroupTabs.map(({ id, label, icon: Icon }) => (
+            <Button
+              key={id}
+              id={`tab-${id}`}
+              aria-current={props.activeTab === id ? 'page' : undefined}
+              aria-pressed={props.activeTab === id}
+              onClick={() => props.onSelect(id)}
+            >
+              <Icon size={15} />
+              <span>{label}</span>
+            </Button>
+          ))}
+        </div>
       </nav>
 
       <div className="game-time">

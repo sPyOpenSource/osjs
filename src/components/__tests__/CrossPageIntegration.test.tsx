@@ -818,7 +818,22 @@ describe('PeopleMigrationsPanel & TacticalMap Migration Controls', () => {
     );
     assert.ok(html.includes('id="tab-map-migrations"'), 'expected #tab-map-migrations button');
     assert.ok(html.includes('id="tab-map-svg"'), 'expected #tab-map-svg button');
-    assert.ok(html.includes('id="tab-map-city-view"'), 'expected #tab-map-city-view button');
+    assert.ok(html.includes('id="tab-diplomacy"'), 'expected #tab-diplomacy moved under TacticalMap .map-tabs');
+    assert.ok(!html.includes('id="tab-map-city-view"'), 'expected #tab-map-city-view moved out of TacticalMap into GameNavigation');
+
+    const diplomacyTabHtml = renderToStaticMarkup(
+      <TacticalMap
+        selectedScenario={chibiScenario}
+        officers={officers}
+        playerFactionId="shu"
+        soundEnabled={false}
+        requestedMapTab={{ tab: 'diplomacy', nonce: 5 }}
+      />,
+    );
+    assert.ok(
+      diplomacyTabHtml.includes('id="diplomacy-player-faction"'),
+      'expected DiplomacyPanel mounted under TacticalMap when diplomacy mapTab is selected',
+    );
   });
 
   test('renders decree form, live quote, wave log, and city livability table in PeopleMigrationsPanel', () => {
@@ -1398,6 +1413,7 @@ describe('Scene3DViewer & 3D Navigation Triggers', () => {
     const navHtml = renderToStaticMarkup(
       <GameNavigation
         activeTab="viewer3d"
+        currentCityName="洛阳"
         onSelect={noop}
         year={190}
         month={1}
@@ -1412,6 +1428,77 @@ describe('Scene3DViewer & 3D Navigation Triggers', () => {
     );
     assert.ok(navHtml.includes('id="tab-viewer3d"'), 'expected #tab-viewer3d primary tab button');
     assert.ok(navHtml.includes('城池'), 'expected 城池 label in GameNavigation');
+    assert.ok(!navHtml.includes('id="tab-diplomacy"'), 'expected #tab-diplomacy moved out of GameNavigation under Map');
+
+    const cityGroupMatch = navHtml.match(/<div[^>]*id="tab-group-city"[\s\S]*?<\/div>/);
+    assert.ok(cityGroupMatch, 'expected #tab-group-city container');
+    const cityGroupHtml = cityGroupMatch[0];
+    assert.ok(cityGroupHtml.includes('role="group"'), 'expected role="group" on #tab-group-city');
+    assert.ok(cityGroupHtml.includes('data-active="true"'), 'expected #tab-group-city active when viewer3d is selected');
+    assert.ok(cityGroupHtml.includes('id="tab-map-city-view"'), 'expected #tab-map-city-view inside #tab-group-city');
+    assert.ok(cityGroupHtml.includes('洛阳'), 'expected currentCityName inside #tab-map-city-view');
+    assert.ok(cityGroupHtml.includes('id="tab-affairs"'), 'expected #tab-affairs inside #tab-group-city');
+    assert.ok(cityGroupHtml.includes('id="tab-viewer3d"'), 'expected #tab-viewer3d inside #tab-group-city');
+    assert.ok(!cityGroupHtml.includes('id="tab-map"'), 'expected #tab-map outside #tab-group-city');
+    assert.ok(!cityGroupHtml.includes('id="tab-diplomacy"'), 'expected #tab-diplomacy outside #tab-group-city');
+    assert.ok(!cityGroupHtml.includes('id="tab-roster"'), 'expected #tab-roster outside #tab-group-city');
+
+    const cityViewNavHtml = renderToStaticMarkup(
+      <GameNavigation
+        activeTab="map"
+        activeMapTab="city-view"
+        currentCityName="成都"
+        onSelect={noop}
+        year={190}
+        month={1}
+        xun={1}
+        playing={false}
+        onToggleTime={noop}
+        speed="normal"
+        onSpeed={noop}
+        onStep={noop}
+        onMonth={noop}
+      />,
+    );
+    assert.ok(
+      buttonTag(cityViewNavHtml, 'tab-map-city-view').includes('aria-pressed="true"'),
+      'expected #tab-map-city-view pressed when activeMapTab is city-view',
+    );
+    assert.ok(
+      buttonTag(cityViewNavHtml, 'tab-map').includes('aria-pressed="false"'),
+      'expected #tab-map not pressed when activeMapTab is city-view',
+    );
+
+    const groupMatch = navHtml.match(/<div[^>]*id="tab-group-officers"[\s\S]*?<\/div>/);
+    assert.ok(groupMatch, 'expected #tab-group-officers container');
+    const groupHtml = groupMatch[0];
+    assert.ok(groupHtml.includes('role="group"'), 'expected role="group" on #tab-group-officers');
+    assert.ok(groupHtml.includes('data-active="false"'), 'expected group inactive when viewer3d is selected');
+    assert.ok(groupHtml.includes('id="tab-bonds"'), 'expected #tab-bonds inside #tab-group-officers');
+    assert.ok(groupHtml.includes('id="tab-roster"'), 'expected #tab-roster inside #tab-group-officers');
+    assert.ok(groupHtml.includes('id="tab-duel"'), 'expected #tab-duel inside #tab-group-officers');
+    assert.ok(!groupHtml.includes('id="tab-map"'), 'expected #tab-map outside #tab-group-officers');
+    assert.ok(!groupHtml.includes('id="tab-diplomacy"'), 'expected #tab-diplomacy outside #tab-group-officers');
+    assert.ok(!groupHtml.includes('id="tab-affairs"'), 'expected #tab-affairs outside #tab-group-officers');
+    assert.ok(!groupHtml.includes('id="tab-viewer3d"'), 'expected #tab-viewer3d outside #tab-group-officers');
+
+    const activeGroupNavHtml = renderToStaticMarkup(
+      <GameNavigation
+        activeTab="duel"
+        onSelect={noop}
+        year={190}
+        month={1}
+        xun={1}
+        playing={false}
+        onToggleTime={noop}
+        speed="normal"
+        onSpeed={noop}
+        onStep={noop}
+        onMonth={noop}
+      />,
+    );
+    const activeGroupMatch = activeGroupNavHtml.match(/<div[^>]*id="tab-group-officers"[^>]*>/);
+    assert.ok(activeGroupMatch?.[0].includes('data-active="true"'), 'expected data-active="true" when a grouped tab is active');
   });
 });
 

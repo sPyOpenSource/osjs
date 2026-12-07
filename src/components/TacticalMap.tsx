@@ -13,6 +13,7 @@ import WorldSituation2026 from './WorldSituation2026';
 import PeopleMigrationsPanel from './PeopleMigrationsPanel';
 import Scene3DViewer from './Scene3DViewer';
 import PoliticalTerritories from './PoliticalTerritories';
+import DiplomacyPanel from './DiplomacyPanel';
 import { AlertActiveDisaster } from './Alerts';
 import Button from './Button';
 import {
@@ -26,7 +27,13 @@ import {
 import { executeTrade } from '../utils/trade';
 import { clampAttackingTroops, createCityTroopLedger } from '../utils/warTroops';
 import { createCountryDebts, changeCountryDebt } from '../utils/debt';
-import { DiplomacyState, hasTradePact } from '../utils/diplomacy';
+import {
+  createInitialDiplomacyState,
+  DiplomacyState,
+  DiplomaticLogEntry,
+  DiplomaticMissionType,
+  hasTradePact,
+} from '../utils/diplomacy';
 import {
   AiCounterAttackPlan,
   applyClaimCity,
@@ -95,7 +102,8 @@ import {
   Dices,
   BookOpen,
   Box,
-  Wheat
+  Wheat,
+  Handshake
 } from 'lucide-react';
 
 export type AsiaTheater = 'all' | 'europe' | 'mideast' | 'silkroad' | 'central' | 'steppe' | 'eastsea' | 'southeast';
@@ -673,9 +681,24 @@ interface TacticalMapProps {
   onWeatherChange?: (weather: WeatherId) => void;
   onBattleActiveChange?: (active: boolean) => void;
   requestedMapTab?: {
-    tab: 'svg-map' | 'cities-all' | 'city-view' | 'war-mode' | 'global-trade' | 'disasters' | 'migrations' | 'world-2026' | '3d-viewer';
+    tab: 'svg-map' | 'cities-all' | 'city-view' | 'war-mode' | 'global-trade' | 'diplomacy' | 'disasters' | 'migrations' | 'world-2026' | '3d-viewer';
     nonce: number;
   };
+  onMapTabChange?: (
+    tab: 'svg-map' | 'cities-all' | 'city-view' | 'war-mode' | 'global-trade' | 'diplomacy' | 'disasters' | 'migrations' | 'world-2026' | '3d-viewer'
+  ) => void;
+  onExecuteDiplomacyMission?: (input: {
+    playerFaction: string;
+    targetFaction: string;
+    missionType: DiplomaticMissionType;
+    envoy?: Officer | null;
+    giftAmount?: number;
+  }) => { ok: boolean; error?: string; entry?: DiplomaticLogEntry };
+  onCancelDiplomaticPact?: (input: {
+    playerFaction: string;
+    targetFaction: string;
+    pactType: 'trade_pact' | 'alliance';
+  }) => void;
   onActiveDisasterChange?: (disaster: AlertActiveDisaster | null) => void;
   initialBattleVisual?: ExpeditionBattleVisual & { step: number };
   onStartCoupDuel?: (challenge: CoupChallenge) => void;
@@ -712,19 +735,25 @@ export default function TacticalMap({
   onWeatherChange,
   onBattleActiveChange,
   requestedMapTab,
+  onMapTabChange,
+  onExecuteDiplomacyMission,
+  onCancelDiplomaticPact,
   onActiveDisasterChange,
   initialBattleVisual,
   onStartCoupDuel,
   coupResolution,
 }: TacticalMapProps) {
-  const [mapTab, setMapTab] = useState<'svg-map' | 'cities-all' | 'city-view' | 'war-mode' | 'global-trade' | 'disasters' | 'migrations' | 'world-2026' | '3d-viewer'>(
-    () => requestedMapTab?.tab ?? 'city-view'
+  const [mapTab, setMapTab] = useState<'svg-map' | 'cities-all' | 'city-view' | 'war-mode' | 'global-trade' | 'diplomacy' | 'disasters' | 'migrations' | 'world-2026' | '3d-viewer'>(
+    () => requestedMapTab?.tab ?? 'svg-map'
   );
   useEffect(() => {
     if (requestedMapTab) {
       setMapTab(requestedMapTab.tab);
     }
   }, [requestedMapTab?.nonce, requestedMapTab?.tab]);
+  useEffect(() => {
+    onMapTabChange?.(mapTab);
+  }, [mapTab, onMapTabChange]);
   const [tradeFaction, setTradeFaction] = useState('ronin');
   const [tradeLogs, setTradeLogs] = useState<string[]>([]);
   const [disasterState, setDisasterState] = useState<DisasterState>(() => createInitialDisasterState());
@@ -2719,8 +2748,8 @@ export default function TacticalMap({
       
       <div className="map-tabs-bar">
         <nav className="map-tabs" aria-label="地图视图">
-          <Button id="tab-map-city-view" aria-pressed={mapTab === 'city-view'} onClick={() => setMapTab('city-view')}><Home size={15} />{selectedCity.name}</Button>
           <Button id="tab-map-svg" aria-pressed={mapTab === 'svg-map'} onClick={() => setMapTab('svg-map')}><Compass size={15} />地图</Button>
+          <Button id="tab-diplomacy" aria-pressed={mapTab === 'diplomacy'} onClick={() => setMapTab('diplomacy')}><Handshake size={15} />外交</Button>
           <Button id="tab-global-trade" aria-pressed={mapTab === 'global-trade'} onClick={() => { setTradeFaction(originControllerId); setMapTab('global-trade'); }}><Coins size={15} />商贸</Button>
           {selectedScenario.year === 2026 && (
             <Button id="tab-map-world-2026" aria-pressed={mapTab === 'world-2026'} onClick={() => setMapTab('world-2026')}>
@@ -2906,6 +2935,24 @@ export default function TacticalMap({
             onSetCurrentCity?.(cityName);
             setMapTab('city-view');
           }}
+        />
+      ) : mapTab === 'diplomacy' ? (
+        <DiplomacyPanel
+          factions={FACTIONS}
+          officers={officers}
+          playerFactions={
+            initialPlayerFactions && initialPlayerFactions.length > 0
+              ? initialPlayerFactions
+              : [ownFactionId]
+          }
+          playerFactionId={ownFactionId}
+          diplomacyState={diplomacyState ?? createInitialDiplomacyState(FACTIONS)}
+          gold={playerGold}
+          timestampLabel={disasterTimestamp}
+          onExecuteMission={
+            onExecuteDiplomacyMission ?? (() => ({ ok: false, error: '当前页面暂未启用外交行动' }))
+          }
+          onCancelPact={onCancelDiplomaticPact ?? (() => {})}
         />
       ) : mapTab === 'global-trade' ? (
         <GlobalTrade cities={CITIES} ownership={cityOwnership} stores={cityStats} factions={FACTIONS}

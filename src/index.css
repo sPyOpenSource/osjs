@@ -241,11 +241,14 @@ body { background: hsl(var(--game-background)); }
 }
 .game-primary { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .game-navigation { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; border-bottom: 1px solid hsl(var(--game-border)); padding-bottom: 12px; }
-.game-tabs { display: flex; flex-wrap: wrap; gap: 4px; background: hsl(var(--game-surface)); padding: 4px; border-radius: 10px; border: 1px solid hsl(var(--game-border)); }
+.game-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; background: hsl(var(--game-surface)); padding: 4px; border-radius: 10px; border: 1px solid hsl(var(--game-border)); }
+.game-tab-group { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; padding: 2px; border-radius: 8px; background: rgba(255, 255, 255, 0.035); border: 1px solid hsla(var(--game-border) / 0.9); transition: border-color 0.2s ease, background-color 0.2s ease; }
+.game-tab-group[data-active="true"] { border-color: hsla(var(--game-accent) / 0.45); background: hsla(var(--game-accent) / 0.06); }
 .map-tabs-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid hsl(var(--game-border)); padding-bottom: 12px; }
 .map-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .game-tabs .trade-button, .map-tabs .trade-button, .game-settings-body .trade-button, .start-secondary .trade-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; white-space: nowrap; }
 .game-tabs .trade-button { border-color: transparent; background: transparent; padding: 7px 13px; font-size: 13px; border-radius: 7px; }
+.game-tab-group .trade-button { min-height: 34px; padding: 5px 11px; border-radius: 6px; }
 .game-tabs .trade-button:hover { background: rgba(255, 255, 255, 0.05); }
 .game-tabs .trade-button[aria-pressed="true"], .start-play { background: hsl(var(--game-accent)); color: hsl(var(--game-background)); border-color: hsl(var(--game-accent)); font-weight: 700; }
 .game-time { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12.5px; color: hsl(var(--game-muted)); font-variant-numeric: tabular-nums; }
@@ -298,7 +301,9 @@ body { background: hsl(var(--game-background)); }
   .game-header-actions { gap: 6px; }
   .game-header-actions .header-btn-label { display: none; }
   .game-workspace { padding: 14px 12px 24px; gap: 14px; }
-  .game-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .game-tabs { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
+  .game-tabs .trade-button { padding: 7px 6px; font-size: 12px; }
+  .game-tab-group { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-left: 0; }
   .map-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
   .map-tabs .trade-button { padding: 8px 6px; font-size: 12px; }
   .game-disclosure-popover > .game-settings-body { right: auto; left: 0; }

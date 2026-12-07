@@ -1508,6 +1508,31 @@ describe('Scene3DViewer & 3D Navigation Triggers', () => {
       buttonTag(cityViewNavHtml, 'tab-map').includes('aria-pressed="false"'),
       'expected #tab-map not pressed when activeMapTab is city-view',
     );
+    assert.ok(
+      !buttonTag(cityViewNavHtml, 'tab-affairs').includes('disabled'),
+      'expected #tab-affairs enabled by default when hasOwnedCities is not false',
+    );
+
+    const noCitiesNavHtml = renderToStaticMarkup(
+      <GameNavigation
+        activeTab="affairs"
+        currentCityName="成都"
+        hasOwnedCities={false}
+        onSelect={noop}
+        year={190}
+        month={1}
+        xun={1}
+        playing={false}
+        onToggleTime={noop}
+        speed="normal"
+        onSpeed={noop}
+        onStep={noop}
+        onMonth={noop}
+      />,
+    );
+    const disabledAffairsBtn = buttonTag(noCitiesNavHtml, 'tab-affairs');
+    assert.ok(disabledAffairsBtn.includes('disabled'), 'expected #tab-affairs disabled when player owns no cities');
+    assert.ok(disabledAffairsBtn.includes('aria-pressed="false"'), 'expected #tab-affairs not pressed when disabled');
 
     const groupMatch = navHtml.match(/<div[^>]*id="tab-group-officers"[\s\S]*?<\/div>/);
     assert.ok(groupMatch, 'expected #tab-group-officers container');

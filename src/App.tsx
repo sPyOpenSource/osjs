@@ -309,6 +309,17 @@ export default function App() {
     [officers, party.protagonistId, playerFactions]
   );
 
+  const playerHasCities = useMemo(() => {
+    if (!activePlayerFactionId || activePlayerFactionId === 'ronin') return false;
+    return Object.values(cityOwnership).some(owner => owner === activePlayerFactionId);
+  }, [cityOwnership, activePlayerFactionId]);
+
+  useEffect(() => {
+    if (activeTab === 'affairs' && !playerHasCities) {
+      setActiveTab('map');
+    }
+  }, [activeTab, playerHasCities]);
+
   // Recruit a companion: max MAX_COMPANIONS companions, never the protagonist,
   // and blocked when personal rivalry or hostile diplomacy causes a refusal.
   const onRecruit = useCallback((officerId: string) => {
@@ -1413,7 +1424,9 @@ export default function App() {
           activeTab={activeTab}
           activeMapTab={currentMapTab}
           currentCityName={currentCityId}
+          hasOwnedCities={playerHasCities}
           onSelect={(tab) => {
+            if (tab === 'affairs' && !playerHasCities) return;
             if (soundEnabled) playClickSound();
             setActiveTab(tab);
             if (tab === 'map' && currentMapTab === 'city-view') {

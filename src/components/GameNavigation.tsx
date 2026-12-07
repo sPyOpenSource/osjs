@@ -9,6 +9,7 @@ interface Props {
   onSelect: (tab: Tab) => void;
   activeMapTab?: string;
   currentCityName?: string;
+  hasOwnedCities?: boolean;
   onSelectCityView?: () => void;
   year: number;
   month: number;
@@ -39,16 +40,30 @@ export default function GameNavigation(props: Props) {
   const primaryTabs = [
     { id: 'map', label: '局势', icon: Map },
   ] as const;
+  const hasOwnedCities = props.hasOwnedCities ?? true;
   const isCityViewActive = props.activeTab === 'map' && props.activeMapTab === 'city-view';
   const isCityGroupActive =
-    isCityViewActive || props.activeTab === 'affairs' || props.activeTab === 'viewer3d';
-  const cityGroupTabs = [
+    isCityViewActive || (hasOwnedCities && props.activeTab === 'affairs') || props.activeTab === 'viewer3d';
+  const cityGroupTabs: Array<{
+    id: string;
+    label: string;
+    icon: React.ComponentType<{ size?: number }>;
+    isActive: boolean;
+    disabled?: boolean;
+    title?: string;
+    onClick: () => void;
+  }> = [
     {
       id: 'affairs',
       label: '内政',
       icon: Building2,
-      isActive: props.activeTab === 'affairs',
-      onClick: () => props.onSelect('affairs'),
+      isActive: hasOwnedCities && props.activeTab === 'affairs',
+      disabled: !hasOwnedCities,
+      title: hasOwnedCities ? '管理本方城池内政' : '当前势力暂无归属城池，暂不可理政',
+      onClick: () => {
+        if (!hasOwnedCities) return;
+        props.onSelect('affairs');
+      },
     },
     {
       id: 'map-city-view',
@@ -64,7 +79,7 @@ export default function GameNavigation(props: Props) {
       isActive: props.activeTab === 'viewer3d',
       onClick: () => props.onSelect('viewer3d'),
     },
-  ] as const;
+  ];
   const officerGroupTabs = [
     { id: 'bonds', label: '关系', icon: Heart },
     { id: 'roster', label: '武将', icon: Users },
@@ -100,10 +115,12 @@ export default function GameNavigation(props: Props) {
           aria-label="城池与内政"
           data-active={isCityGroupActive ? 'true' : 'false'}
         >
-          {cityGroupTabs.map(({ id, label, icon: Icon, isActive, onClick }) => (
+          {cityGroupTabs.map(({ id, label, icon: Icon, isActive, disabled, title, onClick }) => (
             <Button
               key={id}
               id={`tab-${id}`}
+              disabled={disabled}
+              title={title}
               aria-current={isActive ? 'page' : undefined}
               aria-pressed={isActive}
               onClick={onClick}

@@ -2753,7 +2753,7 @@ export default function TacticalMap({
           <Button id="tab-global-trade" aria-pressed={mapTab === 'global-trade'} onClick={() => { setTradeFaction(originControllerId); setMapTab('global-trade'); }}><Coins size={15} />商贸</Button>
           {selectedScenario.year === 2026 && (
             <Button id="tab-map-world-2026" aria-pressed={mapTab === 'world-2026'} onClick={() => setMapTab('world-2026')}>
-              <Globe size={15} />局势{pending2026Events.length > 0 ? ` (${pending2026Events.length})` : ''}
+              <Globe size={15} />事件{pending2026Events.length > 0 ? ` (${pending2026Events.length})` : ''}
             </Button>
           )}
           <Button id="tab-map-disasters" aria-pressed={mapTab === 'disasters'} onClick={() => setMapTab('disasters')}><AlertTriangle size={15} />灾疫{unresolvedActiveDisasters.length > 0 ? ` (${unresolvedActiveDisasters.length})` : ''}</Button>

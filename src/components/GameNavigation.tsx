@@ -37,7 +37,7 @@ export default function GameNavigation(props: Props) {
   const season = props.seasonId ? SEASONS[props.seasonId] : undefined;
   const weatherLabel = props.weatherId ? WEATHER_BADGE[props.weatherId] : undefined;
   const primaryTabs = [
-    { id: 'map', label: '外交', icon: Map },
+    { id: 'map', label: '局势', icon: Map },
   ] as const;
   const isCityViewActive = props.activeTab === 'map' && props.activeMapTab === 'city-view';
   const isCityGroupActive =

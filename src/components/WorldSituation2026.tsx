@@ -85,7 +85,7 @@ export default function WorldSituation2026({
       <header className="trade-heading">
         <div>
           <h2>
-            <Globe size={22} /> 2026 多极世界局势沙盘
+            <Globe size={22} /> 多极世界局势沙盘
           </h2>
           <span className="trade-muted">当前时令：{timestampLabel}</span>
         </div>

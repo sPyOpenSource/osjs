@@ -61,6 +61,12 @@ interface InternalAffairsProps {
   playerFactionName?: string;
   /** Shared map garrison for the current city, when that city exists on the campaign map. */
   cityTroops?: number;
+  /** Full campaign city troop ledger keyed by city id. */
+  allCityTroops?: Record<string, number>;
+  /** Campaign map city ownership keyed by city id -> faction id. */
+  cityOwnership?: Record<string, string>;
+  /** Campaign map cities metadata for dynamically including captured cities. */
+  cities?: Array<{ id: string; name: string; region?: string; description?: string }>;
 }
 
 // Configuration for tasks with detailed mathematical formulas and descriptions
@@ -127,12 +133,18 @@ export const INTERNAL_TASKS: InternalTaskConfig[] = [
   }
 ];
 
-const PRESET_CITIES = [
-  { cityName: '成都', title: '天府之国 · 蜀汉霸业之基', defense: 1800, maxDefense: 3000, grain: 42000, gold: 21000, troops: 35000, training: 70, morale: 82, order: 88, agriculture: 160, commerce: 140 },
-  { cityName: '许昌', title: '中原咽喉 · 挟天子以令诸侯', defense: 2200, maxDefense: 3500, grain: 56000, gold: 34000, troops: 50000, training: 78, morale: 86, order: 92, agriculture: 210, commerce: 230 },
-  { cityName: '罗马', title: '龙盘虎踞 · 扼守长江天堑', defense: 1950, maxDefense: 3200, grain: 38000, gold: 26000, troops: 38000, training: 74, morale: 84, order: 86, agriculture: 180, commerce: 190 },
-  { cityName: '襄阳', title: '南服从道 · 兵家必争重镇', defense: 1700, maxDefense: 2800, grain: 29000, gold: 17000, troops: 26000, training: 66, morale: 76, order: 80, agriculture: 130, commerce: 120 },
-  { cityName: '洛阳', title: '十三朝古都 · 巍巍帝室王气', defense: 1500, maxDefense: 4000, grain: 31000, gold: 22000, troops: 30000, training: 68, morale: 75, order: 72, agriculture: 140, commerce: 170 }
+const PRESET_CITIES: Array<CityAffairsState & { cityId: string; title?: string }> = [
+  { cityId: 'chengdu', cityName: '成都', title: '天府之国 · 蜀汉霸业之基', defense: 1800, maxDefense: 3000, grain: 42000, gold: 21000, troops: 35000, training: 70, morale: 82, order: 88, agriculture: 160, commerce: 140 },
+  { cityId: 'xuchang', cityName: '许昌', title: '中原咽喉 · 挟天子以令诸侯', defense: 2200, maxDefense: 3500, grain: 56000, gold: 34000, troops: 50000, training: 78, morale: 86, order: 92, agriculture: 210, commerce: 230 },
+  { cityId: 'rome', cityName: '罗马', title: '万神殿之都 · 环地中海霸权中心', defense: 1950, maxDefense: 3200, grain: 38000, gold: 26000, troops: 38000, training: 74, morale: 84, order: 86, agriculture: 180, commerce: 190 },
+  { cityId: 'xiangyang', cityName: '襄阳', title: '南服从道 · 兵家必争重镇', defense: 1700, maxDefense: 2800, grain: 29000, gold: 17000, troops: 26000, training: 66, morale: 76, order: 80, agriculture: 130, commerce: 120 },
+  { cityId: 'luoyang', cityName: '洛阳', title: '十三朝古都 · 巍巍帝室王气', defense: 1500, maxDefense: 4000, grain: 31000, gold: 22000, troops: 30000, training: 68, morale: 75, order: 72, agriculture: 140, commerce: 170 },
+  { cityId: 'changan', cityName: '长安', title: '汉唐帝都 · 关中四塞天险', defense: 2100, maxDefense: 3800, grain: 45000, gold: 28000, troops: 42000, training: 76, morale: 83, order: 85, agriculture: 175, commerce: 195 },
+  { cityId: 'jianye', cityName: '建业', title: '龙盘虎踞 · 东吴江东霸府', defense: 1900, maxDefense: 3300, grain: 40000, gold: 29000, troops: 36000, training: 73, morale: 82, order: 87, agriculture: 185, commerce: 215 },
+  { cityId: 'constantinople', cityName: '君士坦丁堡', title: '金角湾坚城 · 欧亚海峡千城之都', defense: 2400, maxDefense: 4200, grain: 48000, gold: 36000, troops: 44000, training: 79, morale: 85, order: 88, agriculture: 170, commerce: 250 },
+  { cityId: 'london', cityName: '伦敦', title: '泰晤士巨埠 · 不列颠航海首府', defense: 1850, maxDefense: 3400, grain: 36000, gold: 35000, troops: 34000, training: 72, morale: 81, order: 89, agriculture: 165, commerce: 245 },
+  { cityId: 'paris', cityName: '巴黎', title: '塞纳王都 · 欧陆高卢人文重镇', defense: 1950, maxDefense: 3500, grain: 44000, gold: 33000, troops: 39000, training: 75, morale: 83, order: 86, agriculture: 205, commerce: 225 },
+  { cityId: 'moscow', cityName: '莫斯科', title: '克里姆林雄城 · 北疆伏尔加重都', defense: 2150, maxDefense: 3700, grain: 37000, gold: 25000, troops: 46000, training: 77, morale: 84, order: 82, agriculture: 155, commerce: 175 }
 ];
 
 export default function InternalAffairs({
@@ -160,6 +172,9 @@ export default function InternalAffairs({
   playerFactionId,
   playerFactionName,
   cityTroops,
+  allCityTroops,
+  cityOwnership,
+  cities,
 }: InternalAffairsProps) {
   // Restrict assignable officers to the player's current faction when specified
   const factionOfficers = useMemo(() => {
@@ -197,14 +212,56 @@ export default function InternalAffairs({
     return result;
   };
 
+  const visibleCities = useMemo(() => {
+    if (!cityOwnership || !playerFactionId) {
+      return PRESET_CITIES;
+    }
+    if (playerFactionId === 'ronin') {
+      return [];
+    }
+    const ownedPresets = PRESET_CITIES.filter(
+      c => (cityOwnership[c.cityId] || 'ronin') === playerFactionId,
+    );
+    if (!cities || cities.length === 0) {
+      return ownedPresets;
+    }
+    const presetIds = new Set(PRESET_CITIES.map(c => c.cityId));
+    const presetNames = new Set(PRESET_CITIES.map(c => c.cityName));
+    const extraOwned = cities
+      .filter(
+        c =>
+          (cityOwnership[c.id] || 'ronin') === playerFactionId &&
+          !presetIds.has(c.id) &&
+          !presetNames.has(c.name),
+      )
+      .map(c => ({
+        cityId: c.id,
+        cityName: c.name,
+        title: `${c.region ? `${c.region} · ` : ''}本方据守城池`,
+        defense: 1650,
+        maxDefense: 3000,
+        grain: 32000,
+        gold: 20000,
+        troops: allCityTroops?.[c.id] ?? 28000,
+        training: 68,
+        morale: 80,
+        order: 82,
+        agriculture: 150,
+        commerce: 150,
+      }));
+    return [...ownedPresets, ...extraOwned];
+  }, [cityOwnership, playerFactionId, cities, allCityTroops]);
+
   // City Affairs Status
   const resolvedCityIndex = currentCityId
-    ? PRESET_CITIES.findIndex((c) => c.cityName === currentCityId)
+    ? visibleCities.findIndex((c) => c.cityName === currentCityId)
     : defaultCityName
-      ? PRESET_CITIES.findIndex((c) => c.cityName === defaultCityName)
+      ? visibleCities.findIndex((c) => c.cityName === defaultCityName)
       : -1;
   const initialCityIndex = resolvedCityIndex >= 0 ? resolvedCityIndex : 0;
-  const [cityState, setCityState] = useState<CityAffairsState>(PRESET_CITIES[initialCityIndex]);
+  const [cityState, setCityState] = useState<CityAffairsState>(
+    () => visibleCities[initialCityIndex] ?? PRESET_CITIES[0],
+  );
 
   useEffect(() => {
     if (cityTroops === undefined) return;
@@ -213,9 +270,18 @@ export default function InternalAffairs({
 
   // Active city pill index, driven by the canonical currentCityId prop (fall back to initial).
   const activeCityIndex = currentCityId
-    ? PRESET_CITIES.findIndex((c) => c.cityName === currentCityId)
+    ? visibleCities.findIndex((c) => c.cityName === currentCityId)
     : initialCityIndex;
-  const displayCityIndex = activeCityIndex >= 0 ? activeCityIndex : initialCityIndex;
+  const displayCityIndex =
+    visibleCities.length === 0 ? -1 : activeCityIndex >= 0 ? activeCityIndex : 0;
+
+  useEffect(() => {
+    if (visibleCities.length === 0) return;
+    const target = visibleCities[displayCityIndex >= 0 ? displayCityIndex : 0];
+    if (target && target.cityName !== cityState.cityName) {
+      setCityState(target);
+    }
+  }, [visibleCities, displayCityIndex, cityState.cityName]);
 
   // Calendar Timeline Aliases
   const currentYear = gameYear;
@@ -686,8 +752,10 @@ export default function InternalAffairs({
 
   // Reset city defaults
   const handleSwitchCity = (idx: number) => {
-    setCityState(PRESET_CITIES[idx]);
-    onSetCurrentCity?.(PRESET_CITIES[idx].cityName);
+    const nextCity = visibleCities[idx];
+    if (!nextCity) return;
+    setCityState(nextCity);
+    onSetCurrentCity?.(nextCity.cityName);
   };
 
   return (
@@ -704,25 +772,33 @@ export default function InternalAffairs({
                 <Building2 size={24} />
               </span>
               <h2 className="text-xl font-serif font-black text-slate-100 tracking-wide">
-                {cityState.cityName} · 内政
+                {cityOwnership && playerFactionId && visibleCities.length === 0
+                  ? `${playerFactionName || '当前势力'} · 暂未据城`
+                  : `${cityState.cityName} · 内政`}
               </h2>
             </div>
 
-            {/* City Preset Switcher Pills */}
+            {/* City Preset Switcher Pills (filtered to player's owned cities when cityOwnership is active) */}
             <div className="flex flex-wrap gap-1.5 mt-3.5">
-              {PRESET_CITIES.map((c, idx) => (
-                <button
-                  key={c.cityName}
-                  onClick={() => handleSwitchCity(idx)}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-serif transition-all cursor-pointer ${
-                    displayCityIndex === idx
-                      ? 'bg-amber-500 text-slate-950 font-bold shadow'
-                      : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 border border-slate-800'
-                  }`}
-                >
-                  {c.cityName}
-                </button>
-              ))}
+              {visibleCities.length === 0 ? (
+                <span className="text-xs text-slate-400 font-serif">
+                  暂无归属本方势力的城池
+                </span>
+              ) : (
+                visibleCities.map((c, idx) => (
+                  <button
+                    key={c.cityName}
+                    onClick={() => handleSwitchCity(idx)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-serif transition-all cursor-pointer ${
+                      displayCityIndex === idx
+                        ? 'bg-amber-500 text-slate-950 font-bold shadow'
+                        : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 border border-slate-800'
+                    }`}
+                  >
+                    {c.cityName}
+                  </button>
+                ))
+              )}
             </div>
           </div>
 

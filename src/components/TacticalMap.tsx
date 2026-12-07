@@ -368,7 +368,7 @@ export function getNearbyTargetCities(originId: string, cities: City[] = CITIES)
 }
 
 // Helper to get initial ownership according to scenario
-const getScenarioDefaultOwnership = (scenarioId: string): Record<string, string> => {
+export const getScenarioDefaultOwnership = (scenarioId: string): Record<string, string> => {
   const baseRonin: Record<string, string> = {
     // 欧洲与地中海
     london: 'rome',
@@ -687,6 +687,7 @@ interface TacticalMapProps {
   onMapTabChange?: (
     tab: 'svg-map' | 'cities-all' | 'city-view' | 'war-mode' | 'global-trade' | 'diplomacy' | 'disasters' | 'migrations' | 'world-2026' | '3d-viewer'
   ) => void;
+  onCityOwnershipChange?: (ownership: Record<string, string>) => void;
   onExecuteDiplomacyMission?: (input: {
     playerFaction: string;
     targetFaction: string;
@@ -736,6 +737,7 @@ export default function TacticalMap({
   onBattleActiveChange,
   requestedMapTab,
   onMapTabChange,
+  onCityOwnershipChange,
   onExecuteDiplomacyMission,
   onCancelDiplomaticPact,
   onActiveDisasterChange,
@@ -797,6 +799,9 @@ export default function TacticalMap({
   const [cityOwnership, setCityOwnership] = useState<Record<string, string>>(() => 
     getScenarioDefaultOwnership(selectedScenario.id)
   );
+  useEffect(() => {
+    onCityOwnershipChange?.(cityOwnership);
+  }, [cityOwnership, onCityOwnershipChange]);
   const { activeFactions: activeMapFactions, neutralCount: neutralMapCityCount } = useMemo(
     () => getActiveMapFactions(cityOwnership, FACTIONS, CITIES),
     [cityOwnership],

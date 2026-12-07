@@ -69,6 +69,8 @@ function render(
     playerFactionName?: string;
     selectedOfficerId?: string;
     currentCityId?: string;
+    cityOwnership?: Record<string, string>;
+    cities?: Array<{ id: string; name: string; region?: string; description?: string }>;
     onSetSelectedOfficerId?: (id: string) => void;
     onSetCurrentCity?: (cityName: string) => void;
   } = {},
@@ -93,6 +95,8 @@ function render(
       onAdvanceMonth={noop}
       selectedOfficerId={overrides.selectedOfficerId}
       currentCityId={overrides.currentCityId}
+      cityOwnership={overrides.cityOwnership}
+      cities={overrides.cities}
       onSetSelectedOfficerId={overrides.onSetSelectedOfficerId}
       onSetCurrentCity={overrides.onSetCurrentCity}
       isActiveTab={true}
@@ -133,6 +137,9 @@ describe('Cross-Page Integration (InternalAffairs canonical props)', () => {
     assert.ok(html.includes('许昌'), 'expected selected city name in markup');
     const cityPills = html.match(/>许昌</g);
     assert.ok(cityPills && cityPills.length >= 1, 'expected 许昌 city pill rendered');
+    for (const capital of ['长安', '建业', '君士坦丁堡', '伦敦', '巴黎', '莫斯科']) {
+      assert.ok(html.includes(`>${capital}<`), `expected ${capital} capital pill rendered`);
+    }
   });
 
   test('falls back to first city (成都) when currentCityId does not match', () => {
@@ -149,6 +156,39 @@ describe('Cross-Page Integration (InternalAffairs canonical props)', () => {
       },
     });
     assert.ok(html.includes('关羽'), 'expected guanyu name in markup');
+  });
+
+  test('hides cities that do not belong to playerFactionId when cityOwnership is provided', () => {
+    const html = render({
+      playerFactionId: 'shu',
+      playerFactionName: '蜀汉',
+      cityOwnership: {
+        chengdu: 'shu',
+        jingzhou: 'shu',
+        xuchang: 'wei',
+        luoyang: 'wei',
+        rome: 'rome',
+        london: 'europe',
+      },
+      cities: CITIES,
+    });
+    assert.ok(html.includes('>成都<'), 'expected owned preset city 成都');
+    assert.ok(html.includes('>荆州<'), 'expected owned campaign city 荆州');
+    for (const enemyCity of ['许昌', '洛阳', '罗马', '伦敦', '巴黎', '莫斯科', '长安', '建业', '君士坦丁堡']) {
+      assert.ok(!html.includes(`>${enemyCity}<`), `expected unowned city ${enemyCity} to be hidden`);
+    }
+
+    const roninHtml = render({
+      playerFactionId: 'ronin',
+      playerFactionName: '在野游侠',
+      cityOwnership: {
+        chengdu: 'ronin',
+        xuchang: 'wei',
+      },
+      cities: CITIES,
+    });
+    assert.ok(roninHtml.includes('暂无归属本方势力的城池'), 'expected empty city message for ronin');
+    assert.ok(!roninHtml.includes('>成都<'), 'expected unowned chengdu hidden for ronin');
   });
 });
 

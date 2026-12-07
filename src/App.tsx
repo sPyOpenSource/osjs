@@ -8,7 +8,7 @@ import { completeObjective, isQuestComplete, markQuestCompleted } from './utils/
 import { CoupChallenge, CoupResolution } from './utils/cityPolitics';
 import OfficerCard from './components/OfficerCard';
 import AvatarRenderer from './components/AvatarRenderer';
-import TacticalMap, { CITIES } from './components/TacticalMap';
+import TacticalMap, { CITIES, getScenarioDefaultOwnership } from './components/TacticalMap';
 import Scene3DViewer from './components/Scene3DViewer';
 import StartMenu from './components/StartMenu';
 import GameNavigation from './components/GameNavigation';
@@ -108,6 +108,9 @@ export default function App() {
   const [advisorOpen, setAdvisorOpen] = useState(true);
   const [playerGold, setPlayerGold] = useState<number>(1500);
   const [cityTroops] = useState<Record<string, number>>(() => createCityTroopLedger(CITIES));
+  const [cityOwnership, setCityOwnership] = useState<Record<string, string>>(() =>
+    getScenarioDefaultOwnership(SCENARIOS[0].id),
+  );
   const [diplomacyState, setDiplomacyState] = useState<DiplomacyState>(() => createInitialDiplomacyState(FACTIONS));
   const [activeAlertDisaster, setActiveAlertDisaster] = useState<AlertActiveDisaster | null>(null);
   const [requestedMapTab, setRequestedMapTab] = useState<{
@@ -1970,6 +1973,7 @@ export default function App() {
                   onBattleActiveChange={setInSiegeBattle}
                   requestedMapTab={requestedMapTab}
                   onMapTabChange={setCurrentMapTab}
+                  onCityOwnershipChange={setCityOwnership}
                   onActiveDisasterChange={setActiveAlertDisaster}
                   onStartCoupDuel={(challenge) => {
                     setActiveCoupChallenge(challenge);
@@ -2089,6 +2093,9 @@ export default function App() {
                   playerFactionId={myFactionId}
                   playerFactionName={myFactionName}
                   cityTroops={cityTroops[CITIES.find(city => city.name === currentCityId)?.id ?? '']}
+                  allCityTroops={cityTroops}
+                  cityOwnership={cityOwnership}
+                  cities={CITIES}
                 />
               );
             })()}

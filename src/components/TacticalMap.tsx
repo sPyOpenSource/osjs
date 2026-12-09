@@ -30,7 +30,11 @@ import {
   clampAttackingTroops,
   createCityTroopLedger,
 } from '../utils/warTroops';
-import { createCountryDebts, changeCountryDebt } from '../utils/debt';
+import {
+  applyMonthlyDebtInterest,
+  changeCountryDebt,
+  createCountryDebts,
+} from '../utils/debt';
 import {
   createInitialDiplomacyState,
   DiplomacyState,
@@ -930,6 +934,10 @@ export default function TacticalMap({
   const lastDisasterTickKeyRef = useRef<string>('');
   const lastWorldTickKeyRef = useRef<string>('');
   const lastMigrationTickKeyRef = useRef<string>('');
+  const lastDebtInterestRef = useRef<{ scenarioId: string; monthSerial: number }>({
+    scenarioId: selectedScenario.id,
+    monthSerial: (gameYear ?? selectedScenario.year) * 12 + ((gameMonth ?? 1) - 1),
+  });
 
   // Sync ownership when scenario shifts
   useEffect(() => {
@@ -1004,6 +1012,40 @@ export default function TacticalMap({
   const disasterTradePolicy = getDisasterTradePolicy(disasterState, currentDisasterTick);
 
   const currentWorldTick = campaignTick(effectiveYear, effectiveMonth, effectiveXun);
+  const currentMonthSerial = effectiveYear * 12 + (effectiveMonth - 1);
+
+  useEffect(() => {
+    if (lastDebtInterestRef.current.scenarioId !== selectedScenario.id) {
+      if (effectiveYear !== selectedScenario.year) {
+        return;
+      }
+      lastDebtInterestRef.current = {
+        scenarioId: selectedScenario.id,
+        monthSerial: currentMonthSerial,
+      };
+      return;
+    }
+    if (currentMonthSerial <= lastDebtInterestRef.current.monthSerial) return;
+    const monthsElapsed = currentMonthSerial - lastDebtInterestRef.current.monthSerial;
+    lastDebtInterestRef.current = {
+      scenarioId: selectedScenario.id,
+      monthSerial: currentMonthSerial,
+    };
+    const res = applyMonthlyDebtInterest({
+      debts: countryDebts,
+      gold: playerGold,
+      monthsElapsed,
+    });
+    if (!res.applied) return;
+    setCountryDebts(res.debts);
+    setPlayerGold(res.gold);
+    const summaryLines = res.charges.map(c => {
+      const name = FACTIONS.find(f => f.id === c.countryId)?.name || c.countryId;
+      return `【国债月息】${name} · ${monthsElapsed > 1 ? `${monthsElapsed} 个月` : '本月'}利息 ${c.interest.toLocaleString()} 金（实付 ${c.paidFromGold.toLocaleString()} 金${c.addedToDebt > 0 ? `，滚入本金 ${c.addedToDebt.toLocaleString()} 金` : ''}）· 未偿 ${c.nextDebt.toLocaleString()} 金`;
+    });
+    setTradeLogs(prev => [...summaryLines, ...prev].slice(0, 30));
+    setInteriorLogs(prev => [...summaryLines, ...prev].slice(0, 40));
+  }, [selectedScenario.id, selectedScenario.year, effectiveYear, currentMonthSerial, countryDebts, playerGold, setPlayerGold]);
   const pending2026Events = selectedScenario.year === 2026
     ? EVENTS_2026.filter(e => worldState.occurred.includes(e.id) && !(e.id in worldState.responses))
     : [];

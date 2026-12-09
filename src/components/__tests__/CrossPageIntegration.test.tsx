@@ -16,6 +16,7 @@ import Scene3DViewer from '../Scene3DViewer';
 import GameNavigation from '../GameNavigation';
 import AdvisorChatPanel from '../AdvisorChatPanel';
 import OfficerSpotlight from '../OfficerSpotlight';
+import CountryDebt from '../CountryDebt';
 import { getSpotlightOfficerCandidates, pickNonSelfOfficer } from '../../utils/personality';
 import { createInitialDiplomacyState } from '../../utils/diplomacy';
 import { createInitialMigrationState, MigrationCityRef } from '../../utils/migrations';
@@ -1664,6 +1665,29 @@ describe('AdvisorChatPanel War Council Chat', () => {
     assert.ok(selectMatch, 'expected #select-spotlight-officer select');
     assert.ok(selectMatch[0].includes('disabled'), 'expected select disabled when city has no peers');
     assert.ok(selectMatch[0].includes('敦煌 暂无其他同城武将'), 'expected city-specific empty state option');
+  });
+});
+
+describe('CountryDebt Monthly Interest UI', () => {
+  test('renders monthly interest rate, player monthly interest payment, and per-country interest column', () => {
+    const html = renderToStaticMarkup(
+      <CountryDebt
+        factions={FACTIONS}
+        debts={{ shu: 1000, wei: 500 }}
+        playerFaction="shu"
+        gold={1500}
+        onChangeDebt={() => undefined}
+      />,
+    );
+
+    assert.ok(html.includes('data-testid="debt-interest-rate"'), 'expected interest rate badge');
+    assert.ok(html.includes('月息 5%'), 'expected 5% monthly interest rate label');
+    assert.ok(html.includes('data-testid="player-debt"'), 'expected player debt balance');
+    assert.ok(html.includes('1,000 金'), 'expected formatted 1,000 gold principal');
+    assert.ok(html.includes('data-testid="player-debt-interest"'), 'expected monthly interest due badge');
+    assert.ok(html.includes('50 金/月'), 'expected 50 gold/month interest for 1,000 principal');
+    assert.ok(html.includes('月息（金）'), 'expected monthly interest column in country debt table');
+    assert.ok(html.includes('<td>25</td>'), 'expected 25 monthly interest for 500 wei debt');
   });
 });
 

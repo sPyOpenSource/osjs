@@ -1223,6 +1223,8 @@ describe('WarMode Clash of Clans Village Raid', () => {
     assert.ok(html.includes('data-testid="war-attacking-troops"'), 'expected chosen attacking city troops');
     assert.ok(html.includes('攻方出兵 12,000'), 'expected the chosen 12,000 attacking troops');
     assert.ok(html.includes('守方兵力 26,000'), 'expected the target city 26,000 defenders');
+    assert.ok(html.includes('data-testid="war-gold-cost"'), 'expected war gold cost badge in WarMode');
+    assert.ok(html.includes('军费消耗 300 金'), 'expected computed 300 gold war cost for 12,000 attacking troops');
     assert.ok(html.includes('data-testid="coc-battlefield-column"'), 'expected CoC middle battlefield column');
     assert.ok(html.includes('data-testid="coc-raid-hud"'), 'expected CoC raid HUD');
     assert.ok(html.includes('data-testid="coc-stars-meter"'), 'expected 3-star raid meter');
@@ -1259,7 +1261,24 @@ describe('WarMode Clash of Clans Village Raid', () => {
     );
     assert.ok(mapHtml.includes('id="btn-launch-exp"'), 'expected #btn-launch-exp button');
     assert.ok(mapHtml.includes('id="input-exp-troops"'), 'expected city-capped attacking troop input');
+    assert.ok(mapHtml.includes('data-testid="expedition-war-cost"'), 'expected war gold cost preview in expedition form');
     assert.ok(mapHtml.includes('发兵会战'), 'expected hostile faction button label 发兵会战');
+
+    const brokeMapHtml = renderToStaticMarkup(
+      <TacticalMap
+        selectedScenario={chibiScenario}
+        officers={officers}
+        playerFactionId="shu"
+        playerGold={50}
+        soundEnabled={false}
+        requestedMapTab={{ tab: 'svg-map', nonce: 1 }}
+      />,
+    );
+    assert.ok(brokeMapHtml.includes('库银仅 50 金，不足'), 'expected insufficient war gold warning when treasury is too low');
+    assert.ok(
+      /<button id="btn-launch-exp"[^>]*disabled=""/.test(brokeMapHtml),
+      'expected #btn-launch-exp disabled when treasury cannot pay war cost',
+    );
 
     // Switching TacticalMap to war-mode renders WarMode panel for the fighting factions
     const warTabHtml = renderToStaticMarkup(

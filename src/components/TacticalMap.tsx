@@ -25,7 +25,11 @@ import {
   triggerWarRefugeeWave,
 } from '../utils/migrations';
 import { executeTrade } from '../utils/trade';
-import { clampAttackingTroops, createCityTroopLedger } from '../utils/warTroops';
+import {
+  calculateWarGoldCost,
+  clampAttackingTroops,
+  createCityTroopLedger,
+} from '../utils/warTroops';
 import { createCountryDebts, changeCountryDebt } from '../utils/debt';
 import {
   createInitialDiplomacyState,
@@ -285,6 +289,7 @@ export interface ActiveWarBattle {
   autoDeploy: boolean;
   /** Committed soldiers, already capped to the origin city's garrison. */
   attackingTroops?: number;
+  warCost?: number;
   triggerSource: 'manual' | 'autoplay' | 'rivals' | 'counterattack';
 }
 
@@ -1943,6 +1948,35 @@ export default function TacticalMap({
       }
       return;
     }
+    const activePlayerSide = ownFactionId || playerFactionId || 'ronin';
+    const playerIsAttacker =
+      activePlayerSide !== 'ronin' &&
+      (attackerFactionId === activePlayerSide || playerCombatantFactions.includes(attackerFactionId));
+    const requiredWarCost = calculateWarGoldCost({
+      attackingTroops: committedTroops,
+      defendingTroops: cityTroops[targetCityId] ?? 0,
+      isPlayerAttacker: playerIsAttacker,
+    });
+    const origCityName = CITIES.find(c => c.id === originCityId)?.name || originCityId;
+    const targCityName = CITIES.find(c => c.id === targetCityId)?.name || targetCityId;
+    if (playerIsAttacker && playerGold < requiredWarCost) {
+      const shortageMsg = `出征 ${origCityName} → ${targCityName}（出兵 ${committedTroops.toLocaleString()}）需军费 ${requiredWarCost.toLocaleString()} 金，当前库银仅 ${playerGold.toLocaleString()} 金，暂无法兴兵！`;
+      setPoliticsNotice({ kind: 'coup', text: shortageMsg });
+      setInteriorLogs(prev => [`【军费不足】${shortageMsg}`, ...prev].slice(0, 40));
+      return;
+    }
+
+    const paidWarCost = playerIsAttacker
+      ? requiredWarCost
+      : Math.min(playerGold, requiredWarCost);
+    if (paidWarCost > 0) {
+      setPlayerGold(prev => Math.max(0, prev - paidWarCost));
+      setInteriorLogs(prev => [
+        `【战费支出】${origCityName} ⚔️ ${targCityName}（出兵 ${committedTroops.toLocaleString()}），消耗军费 ${paidWarCost.toLocaleString()} 金`,
+        ...prev,
+      ].slice(0, 40));
+    }
+
     setIsExpeditionRunning(false);
     setExpeditionBattleVisual(null);
     clearRivalAnimation();
@@ -1957,6 +1991,7 @@ export default function TacticalMap({
       defendingOfficerId,
       autoDeploy,
       attackingTroops: committedTroops,
+      warCost: paidWarCost,
       triggerSource,
     });
     setMapTab('war-mode');
@@ -5154,6 +5189,7 @@ export default function TacticalMap({
             autoDeploy={Boolean(activeWarBattle?.autoDeploy)}
             isCounterAttack={activeWarBattle?.triggerSource === 'counterattack'}
             battleNonce={activeWarBattle?.nonce ?? 0}
+            warCost={activeWarBattle?.warCost}
             onBattleComplete={handleBattleComplete}
             onClose={() => {
               setActiveWarBattle(null);
@@ -5500,6 +5536,14 @@ export default function TacticalMap({
         const genLdr = selectedGen?.stats.leadership || 50;
         const isInternalTransfer = originControllerId === (cityOwnership[effectiveExpeditionTargetId] || 'ronin');
         const isHostileTarget = Boolean(effectiveExpeditionTargetId && !isInternalTransfer);
+        const expeditionWarCost = isHostileTarget
+          ? calculateWarGoldCost({
+              attackingTroops: selectedAttackingTroops,
+              defendingTroops: cityTroops[effectiveExpeditionTargetId] ?? 0,
+              isPlayerAttacker: true,
+            })
+          : 0;
+        const insufficientWarGold = isHostileTarget && playerGold < expeditionWarCost;
 
         const stratagemHint =
           weatherId === 'heavy_rain'
@@ -5660,6 +5704,16 @@ export default function TacticalMap({
                   className="w-full bg-slate-900 border border-slate-800 text-slate-100 rounded-xl px-2.5 py-2 text-xs font-mono disabled:opacity-50"
                   aria-describedby="exp-troops-limit"
                 />
+                {isHostileTarget && expeditionWarCost > 0 && (
+                  <p
+                    data-testid="expedition-war-cost"
+                    className={`mt-1 text-[10px] font-mono ${insufficientWarGold ? 'text-rose-400' : 'text-amber-300'}`}
+                  >
+                    {insufficientWarGold
+                      ? `战费 ${expeditionWarCost.toLocaleString()} 金（库银仅 ${playerGold.toLocaleString()} 金，不足）`
+                      : `预计战费 ${expeditionWarCost.toLocaleString()} 金`}
+                  </p>
+                )}
                 <span id="exp-troops-limit" className="sr-only">
                   出兵数量不能超过出发城池的驻兵数量
                 </span>
@@ -5669,7 +5723,8 @@ export default function TacticalMap({
                 <button
                   id="btn-launch-exp"
                   type="submit"
-                  disabled={isExpeditionRunning || leadersAvailable.length === 0 || !effectiveExpeditionTargetId || selectedAttackingTroops <= 0}
+                  disabled={isExpeditionRunning || leadersAvailable.length === 0 || !effectiveExpeditionTargetId || selectedAttackingTroops <= 0 || insufficientWarGold}
+                  title={insufficientWarGold ? `军费不足，需 ${expeditionWarCost} 金` : undefined}
                   className="flex-1 bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 text-xs font-black py-2 px-3 rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <Play size={12} fill="currentColor" />
@@ -5702,8 +5757,8 @@ export default function TacticalMap({
                         triggerSource: 'manual',
                       })
                     }
-                    disabled={isExpeditionRunning || leadersAvailable.length === 0 || selectedAttackingTroops <= 0}
-                    title="亲自指挥攻城（进入会战）"
+                    disabled={isExpeditionRunning || leadersAvailable.length === 0 || selectedAttackingTroops <= 0 || insufficientWarGold}
+                    title={insufficientWarGold ? `军费不足，需 ${expeditionWarCost} 金` : '亲自指挥攻城（进入会战）'}
                     className="bg-[linear-gradient(135deg,#e11d48,_#be123c)] hover:bg-[linear-gradient(135deg,#f43f5e,_#e11d48)] disabled:opacity-45 text-slate-50 text-xs font-black py-2 px-3 rounded-xl transition flex items-center justify-center gap-1 cursor-pointer border border-rose-500/30 whitespace-nowrap"
                   >
                     <Sword size={12} />

@@ -1,6 +1,7 @@
 import { describe, it as test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  calculateWarGoldCost,
   clampAttackingTroops,
   createAttackerDeckCounts,
   createCityTroopLedger,
@@ -44,4 +45,19 @@ test('city troop ledger uses the existing internal-affairs garrisons', () => {
   assert.equal(ledger.chengdu, 35000);
   assert.equal(ledger.xuchang, 50000);
   assert.equal(ledger.other, 16000);
+});
+
+test('calculates gold cost for offensive and defensive wars', () => {
+  assert.equal(
+    calculateWarGoldCost({ attackingTroops: 0, defendingTroops: 20000, isPlayerAttacker: true }),
+    0,
+  );
+  assert.equal(
+    calculateWarGoldCost({ attackingTroops: 10000, defendingTroops: 20000, isPlayerAttacker: true }),
+    270,
+  );
+  assert.equal(
+    calculateWarGoldCost({ attackingTroops: 12000, defendingTroops: 26000, isPlayerAttacker: false }),
+    288,
+  );
 });

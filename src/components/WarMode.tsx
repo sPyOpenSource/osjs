@@ -12,7 +12,11 @@ import {
 import { Officer, Faction } from '../types';
 import { applySeasonalOfficerModifiers, SEASONS, SeasonId } from '../utils/seasons';
 import { evaluateWarSiegeOutcome } from '../utils/cityPolitics';
-import { createAttackerDeckCounts, getDefenderGuardCount } from '../utils/warTroops';
+import {
+  calculateWarGoldCost,
+  createAttackerDeckCounts,
+  getDefenderGuardCount,
+} from '../utils/warTroops';
 import {
   playMoveSound as playUnifiedMoveSound,
   playClashSound as playUnifiedClashSound,
@@ -53,6 +57,7 @@ interface WarModeProps {
   autoDeploy?: boolean;
   isCounterAttack?: boolean;
   battleNonce?: number;
+  warCost?: number;
   onBattleComplete: (
     winner: 'attacker' | 'defender',
     goldReward: number,
@@ -691,6 +696,7 @@ export default function WarMode({
   autoDeploy = false,
   isCounterAttack = false,
   battleNonce = 0,
+  warCost,
   onBattleComplete,
   onClose,
 }: WarModeProps) {
@@ -1559,6 +1565,16 @@ export default function WarMode({
               </span>
               <span data-testid="war-defending-troops" className="text-rose-300">
                 守方兵力 {defendingTroops.toLocaleString()}（{targetCity.name}）
+              </span>
+              <span data-testid="war-gold-cost" className="text-amber-300">
+                军费消耗 {(
+                  warCost ??
+                  calculateWarGoldCost({
+                    attackingTroops,
+                    defendingTroops,
+                    isPlayerAttacker: !playerFactionId || playerFactionId === attackerFaction.id,
+                  })
+                ).toLocaleString()} 金
               </span>
             </div>
           </div>

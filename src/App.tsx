@@ -3,7 +3,14 @@ import { Officer, Faction, CampaignScenario, RelationshipRelation, AvatarStyle, 
 import { FACTIONS, FAMOUS_OFFICERS, FAMOUS_RELATIONSHIPS, SCENARIOS, AVAILABLE_SKILLS, AVAILABLE_TRAITS } from './data';
 import { ALL_QUESTS, INITIAL_QUEST_STATES } from './data/quests';
 import { createRpgCharacter, applyXp, validateEquipAssignment } from './utils/rpg';
-import { getCandidateOfficers, getRecruitRefusal, MAX_COMPANIONS } from './utils/party';
+import {
+  FOREIGN_POACH_RELATION_PENALTY,
+  getCandidateOfficers,
+  getForeignRecruitCost,
+  getRecruitRefusal,
+  MAX_COMPANIONS,
+} from './utils/party';
+import { pairKey } from './utils/geopolitics';
 import { completeObjective, isQuestComplete, markQuestCompleted } from './utils/quest';
 import { CoupChallenge, CoupResolution } from './utils/cityPolitics';
 import OfficerCard from './components/OfficerCard';
@@ -344,6 +351,7 @@ export default function App() {
       diplomacyState,
       playerFactionId: activePlayerFactionId,
       factions: FACTIONS,
+      gold: playerGold,
     });
     if (refusal.refused && refusal.reason) {
       setRecruitNotice({
@@ -355,11 +363,42 @@ export default function App() {
       return;
     }
 
+    const foreignCost = getForeignRecruitCost({
+      candidate: officer,
+      playerFactionId: activePlayerFactionId,
+      diplomacyState,
+    });
+    if (foreignCost > 0) {
+      setPlayerGold(prev => Math.max(0, prev - foreignCost));
+    }
+
+    const isPoachedForeign =
+      Boolean(activePlayerFactionId) &&
+      activePlayerFactionId !== 'ronin' &&
+      officer.factionId !== 'ronin' &&
+      officer.factionId !== activePlayerFactionId;
+    if (isPoachedForeign) {
+      const key = pairKey(activePlayerFactionId, officer.factionId);
+      setDiplomacyState(prev => {
+        const currentScore = prev.relations[key] ?? 0;
+        const nextScore = Math.max(-100, Math.min(100, currentScore + FOREIGN_POACH_RELATION_PENALTY));
+        return {
+          ...prev,
+          relations: { ...prev.relations, [key]: nextScore },
+        };
+      });
+    }
+
     setRecruitNotice(null);
     setParty(prev => ({ ...prev, companionIds: [...prev.companionIds, officerId] }));
     setRpgCharacters(prev => (prev[officerId] ? prev : { ...prev, [officerId]: createRpgCharacter(officerId) }));
-    setRpgLog(prev => [`【招募】${officer.name} 加入队伍`, ...prev].slice(0, 50));
-  }, [party, officers, relationships, diplomacyState, activePlayerFactionId]);
+    setRpgLog(prev => [
+      foreignCost > 0
+        ? `【跨势礼聘】耗银 ${foreignCost} 金延揽 ${officer.name} 加入队伍${isPoachedForeign ? `（原属势力好感 ${FOREIGN_POACH_RELATION_PENALTY}）` : ''}`
+        : `【招募】${officer.name} 加入队伍`,
+      ...prev,
+    ].slice(0, 50));
+  }, [party, officers, relationships, diplomacyState, activePlayerFactionId, playerGold]);
 
   // Dismiss a companion.
   const onDismiss = useCallback((officerId: string) => {
@@ -1520,6 +1559,7 @@ export default function App() {
                   relationships={relationships}
                   diplomacyState={diplomacyState}
                   playerFactionId={activePlayerFactionId}
+                  gold={playerGold}
                   recruitNotice={recruitNotice}
                 />
 

@@ -148,6 +148,8 @@ body {
 .recruit-pool-row { display: flex; align-items: center; gap: 8px; width: 100%; font-size: 13px; }
 .recruit-pool-name { font-family: var(--font-serif); font-weight: 700; color: var(--color-trade-text); }
 .recruit-pool-faction { font-family: var(--font-mono); font-size: 10px; color: var(--color-trade-muted); border: 1px solid var(--color-trade-border); border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+.recruit-pool-cost { font-family: var(--font-mono); font-size: 10px; color: var(--color-trade-accent); border: 1px solid rgba(251, 191, 36, 0.35); background: rgba(251, 191, 36, 0.08); border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+.recruit-pool-hint { font-size: 11px; line-height: 1.45; color: var(--color-trade-muted); margin: 0; }
 .recruit-pool-stat { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-family: var(--font-mono); font-size: 10px; color: var(--color-trade-muted); }
 .recruit-pool-grade { font-family: var(--font-mono); font-size: 10px; border-width: 1px; border-style: solid; border-radius: 4px; padding: 0 4px; line-height: 1.4; }
 .recruit-pool-cta { font-family: var(--font-mono); font-size: 10px; color: var(--color-trade-accent); }

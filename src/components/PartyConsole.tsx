@@ -8,7 +8,12 @@ import type {
 } from '../types';
 import { FACTIONS } from '../data';
 import type { DiplomacyState } from '../utils/diplomacy';
-import { getRecruitRefusal, MAX_COMPANIONS, type RecruitRefusal } from '../utils/party';
+import {
+  getForeignRecruitCost,
+  getRecruitRefusal,
+  MAX_COMPANIONS,
+  type RecruitRefusal,
+} from '../utils/party';
 import PartyRoster from './PartyRoster';
 import RecruitPool from './RecruitPool';
 
@@ -32,6 +37,7 @@ interface PartyConsoleProps {
   relationships?: RelationshipRelation[];
   diplomacyState?: DiplomacyState;
   playerFactionId?: string;
+  gold?: number;
   recruitNotice?: RecruitNotice | null;
 }
 
@@ -48,6 +54,7 @@ export default function PartyConsole({
   relationships,
   diplomacyState,
   playerFactionId,
+  gold,
   recruitNotice,
 }: PartyConsoleProps) {
   const memberIds = [party.protagonistId, ...party.companionIds];
@@ -60,8 +67,17 @@ export default function PartyConsole({
   );
   const atLimit = party.companionIds.length >= MAX_COMPANIONS;
 
+  const recruitCostByOfficerId: Record<string, number> | undefined = playerFactionId
+    ? Object.fromEntries(
+        recruitable.map(candidate => [
+          candidate.id,
+          getForeignRecruitCost({ candidate, playerFactionId, diplomacyState }),
+        ]),
+      )
+    : undefined;
+
   const refusalsByOfficerId: Record<string, RecruitRefusal> | undefined =
-    relationships || diplomacyState
+    relationships || diplomacyState || gold !== undefined
       ? Object.fromEntries(
           recruitable.map(candidate => [
             candidate.id,
@@ -73,6 +89,7 @@ export default function PartyConsole({
               diplomacyState,
               playerFactionId,
               factions: FACTIONS,
+              gold,
             }),
           ]),
         )
@@ -104,6 +121,11 @@ export default function PartyConsole({
               {`同伴 ${party.companionIds.length}/${MAX_COMPANIONS}`}
             </span>
           </header>
+          {playerFactionId && (
+            <p className="recruit-pool-hint" data-testid="recruit-pool-hint">
+              跨势力延揽须缔结同盟、友善邦交（≥30）或主公深交，并支重金礼聘；在野武将可直接招募。
+            </p>
+          )}
           {recruitNotice && (
             <p
               className="recruit-pool-refusal-banner"
@@ -118,6 +140,7 @@ export default function PartyConsole({
             atLimit={atLimit}
             onRecruit={onRecruit}
             refusalsByOfficerId={refusalsByOfficerId}
+            recruitCostByOfficerId={recruitCostByOfficerId}
           />
         </section>
       </div>

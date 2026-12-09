@@ -6,7 +6,7 @@ import PartyRoster from '../PartyRoster';
 import RecruitPool from '../RecruitPool';
 import { FACTIONS } from '../../data';
 import { createInitialDiplomacyState } from '../../utils/diplomacy';
-import { getRecruitRefusal } from '../../utils/party';
+import { getForeignRecruitCost, getRecruitRefusal } from '../../utils/party';
 import { Equipment, Officer, Party, RelationshipRelation, RpgCharacter } from '../../types';
 
 function makeOfficer(id: string, name: string, overrides: Partial<Officer> = {}): Officer {
@@ -430,6 +430,117 @@ describe('getRecruitRefusal', () => {
       factions: FACTIONS,
     });
     assert.equal(unalignedRonin.refused, false);
+  });
+
+  test('refuses neutral foreign faction officers unless friendly/allied or warm-bonded, and blocks ronin poaching', () => {
+    const yuanshao = makeOfficer('yuanshao', '袁绍', { factionId: 'yuanshao' });
+    const neutralForeign = getRecruitRefusal({
+      candidate: yuanshao,
+      party: { protagonistId: 'liubei', companionIds: [] },
+      officers: [...sampleOfficers, yuanshao],
+      relationships: [],
+      diplomacyState: diplomacy,
+      playerFactionId: 'shu',
+      factions: FACTIONS,
+    });
+    assert.equal(neutralForeign.refused, true);
+    assert.equal(neutralForeign.kind, 'hostile_faction');
+    assert.equal(neutralForeign.shortLabel, '效忠他主·拒召');
+
+    const roninPoach = getRecruitRefusal({
+      candidate: sunquan,
+      party: { protagonistId: 'diaochan', companionIds: [] },
+      officers: sampleOfficers,
+      relationships: [],
+      diplomacyState: diplomacy,
+      playerFactionId: 'ronin',
+      factions: FACTIONS,
+    });
+    assert.equal(roninPoach.refused, true);
+    assert.equal(roninPoach.kind, 'hostile_faction');
+  });
+
+  test('computes foreign signing fees and refuses when treasury gold is insufficient', () => {
+    const highStatSunQuan = makeOfficer('sunquan', '孙权', {
+      factionId: 'wu',
+      stats: { leadership: 90, force: 70, intelligence: 80, politics: 85, charisma: 90 },
+    });
+    const highStatGuoJia = makeOfficer('guojia', '郭嘉', {
+      factionId: 'wei',
+      stats: { leadership: 50, force: 30, intelligence: 98, politics: 82, charisma: 78 },
+    });
+
+    const roninCost = getForeignRecruitCost({
+      candidate: diaochan,
+      playerFactionId: 'shu',
+      diplomacyState: diplomacy,
+    });
+    assert.equal(roninCost, 0);
+
+    const alliedCost = getForeignRecruitCost({
+      candidate: highStatSunQuan,
+      playerFactionId: 'shu',
+      diplomacyState: diplomacy,
+    });
+    assert.equal(alliedCost, 660);
+
+    const crossBorderCost = getForeignRecruitCost({
+      candidate: highStatGuoJia,
+      playerFactionId: 'shu',
+      diplomacyState: diplomacy,
+    });
+    assert.equal(crossBorderCost, 1220);
+
+    const lowGoldRefusal = getRecruitRefusal({
+      candidate: highStatSunQuan,
+      party: { protagonistId: 'liubei', companionIds: [] },
+      officers: [liubei, highStatSunQuan],
+      relationships: [],
+      diplomacyState: diplomacy,
+      playerFactionId: 'shu',
+      factions: FACTIONS,
+      gold: 300,
+    });
+    assert.equal(lowGoldRefusal.refused, true);
+    assert.equal(lowGoldRefusal.kind, 'insufficient_gold');
+    assert.ok(lowGoldRefusal.shortLabel?.includes('660'));
+
+    const enoughGold = getRecruitRefusal({
+      candidate: highStatSunQuan,
+      party: { protagonistId: 'liubei', companionIds: [] },
+      officers: [liubei, highStatSunQuan],
+      relationships: [],
+      diplomacyState: diplomacy,
+      playerFactionId: 'shu',
+      factions: FACTIONS,
+      gold: 800,
+    });
+    assert.equal(enoughGold.refused, false);
+  });
+
+  test('PartyConsole renders foreign recruit cost badges and insufficient-gold warning inside recruit pane', () => {
+    const html = renderToStaticMarkup(
+      <PartyConsole
+        party={{ protagonistId: 'liubei', companionIds: [] }}
+        characters={{ liubei: makeChar('liubei') }}
+        officers={[liubei, sunquan, diaochan]}
+        availableEquipment={[]}
+        onRecruit={noop}
+        onDismiss={noop}
+        onSpendSkillPoint={noop}
+        onEquip={noop}
+        diplomacyState={diplomacy}
+        playerFactionId="shu"
+        gold={100}
+      />,
+    );
+
+    const { recruit } = panes(html);
+    assert.ok(recruit.includes('data-testid="recruit-pool-hint"'));
+    assert.ok(recruit.includes('data-testid="recruit-cost-sunquan"'));
+    assert.ok(!recruit.includes('data-testid="recruit-cost-diaochan"'));
+    assert.ok(recruit.includes('data-testid="recruit-refusal-sunquan"'));
+    assert.ok(recruit.includes('库银不足'));
   });
 });
 

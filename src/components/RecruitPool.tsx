@@ -11,6 +11,7 @@ interface RecruitPoolProps {
   atLimit: boolean;
   onRecruit: (officerId: string) => void;
   refusalsByOfficerId?: Record<string, RecruitRefusal>;
+  recruitCostByOfficerId?: Record<string, number>;
 }
 
 const STAT_DISPLAY: Record<keyof Officer['stats'], { icon: LucideIcon; label: string }> = {
@@ -36,6 +37,7 @@ export default function RecruitPool({
   atLimit,
   onRecruit,
   refusalsByOfficerId,
+  recruitCostByOfficerId,
 }: RecruitPoolProps) {
   if (officers.length === 0) {
     return <p className="trade-muted text-sm">无可招募武将</p>;
@@ -56,6 +58,7 @@ export default function RecruitPool({
           const rating = getRating(statVal);
           const refusal = refusalsByOfficerId?.[officer.id];
           const isRefused = Boolean(refusal?.refused);
+          const recruitCost = recruitCostByOfficerId?.[officer.id] ?? 0;
           return (
             <li key={officer.id} data-testid={`recruit-card-${officer.id}`}>
               <Button
@@ -68,6 +71,14 @@ export default function RecruitPool({
                 <span className="recruit-pool-row">
                   <span className="recruit-pool-name">{officer.name}</span>
                   <span className="recruit-pool-faction">{factionName}</span>
+                  {recruitCost > 0 && (
+                    <span
+                      className="recruit-pool-cost"
+                      data-testid={`recruit-cost-${officer.id}`}
+                    >
+                      {`礼聘 ${recruitCost}金`}
+                    </span>
+                  )}
                   <span className="recruit-pool-stat">
                     <Icon size={10} aria-hidden="true" />
                     <span className="sr-only">{label}</span>

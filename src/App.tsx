@@ -328,6 +328,13 @@ export default function App() {
     if (party.companionIds.includes(officerId)) return;
     const officer = officers.find(o => o.id === officerId);
     if (!officer) return;
+    if (
+      activePlayerFactionId &&
+      activePlayerFactionId !== 'ronin' &&
+      officer.factionId === activePlayerFactionId
+    ) {
+      return;
+    }
 
     const refusal = getRecruitRefusal({
       candidate: officer,

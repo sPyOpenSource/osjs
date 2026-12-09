@@ -51,7 +51,13 @@ export default function PartyConsole({
   recruitNotice,
 }: PartyConsoleProps) {
   const memberIds = [party.protagonistId, ...party.companionIds];
-  const recruitable = (recruitCandidates ?? officers).filter(officer => !memberIds.includes(officer.id));
+  const excludeFactionId =
+    playerFactionId && playerFactionId !== 'ronin' ? playerFactionId : undefined;
+  const recruitable = (recruitCandidates ?? officers).filter(
+    officer =>
+      !memberIds.includes(officer.id) &&
+      (!excludeFactionId || officer.factionId !== excludeFactionId),
+  );
   const atLimit = party.companionIds.length >= MAX_COMPANIONS;
 
   const refusalsByOfficerId: Record<string, RecruitRefusal> | undefined =

@@ -290,6 +290,54 @@ describe('PartyConsole', () => {
     assert.ok(recruit.includes('猜忌冷淡·拒召'));
     assert.ok(!recruit.includes('data-testid="recruit-refusal-sunquan"'));
   });
+
+  test('excludes officers already in playerFactionId from recruit pool unless player is ronin', () => {
+    const liubei = makeOfficer('liubei', '刘备', { factionId: 'shu' });
+    const guanyu = makeOfficer('guanyu', '关羽', { factionId: 'shu' });
+    const zhangfei = makeOfficer('zhangfei', '张飞', { factionId: 'shu' });
+    const caocao = makeOfficer('caocao', '曹操', { factionId: 'wei' });
+    const diaochan = makeOfficer('diaochan', '貂蝉', { factionId: 'ronin' });
+    const roster = [liubei, guanyu, zhangfei, caocao, diaochan];
+
+    const shuHtml = renderToStaticMarkup(
+      <PartyConsole
+        party={{ protagonistId: 'liubei', companionIds: [] }}
+        characters={{ liubei: makeChar('liubei') }}
+        officers={roster}
+        availableEquipment={[]}
+        onRecruit={noop}
+        onDismiss={noop}
+        onSpendSkillPoint={noop}
+        onEquip={noop}
+        playerFactionId="shu"
+      />,
+    );
+
+    const { recruit: shuRecruit } = panes(shuHtml);
+    assert.ok(!shuRecruit.includes('data-testid="recruit-card-liubei"'));
+    assert.ok(!shuRecruit.includes('data-testid="recruit-card-guanyu"'));
+    assert.ok(!shuRecruit.includes('data-testid="recruit-card-zhangfei"'));
+    assert.ok(shuRecruit.includes('data-testid="recruit-card-caocao"'));
+    assert.ok(shuRecruit.includes('data-testid="recruit-card-diaochan"'));
+
+    const roninHtml = renderToStaticMarkup(
+      <PartyConsole
+        party={{ protagonistId: 'caocao', companionIds: [] }}
+        characters={{ caocao: makeChar('caocao') }}
+        officers={roster}
+        availableEquipment={[]}
+        onRecruit={noop}
+        onDismiss={noop}
+        onSpendSkillPoint={noop}
+        onEquip={noop}
+        playerFactionId="ronin"
+      />,
+    );
+
+    const { recruit: roninRecruit } = panes(roninHtml);
+    assert.ok(roninRecruit.includes('data-testid="recruit-card-diaochan"'));
+    assert.ok(roninRecruit.includes('data-testid="recruit-card-liubei"'));
+  });
 });
 
 describe('getRecruitRefusal', () => {

@@ -59,7 +59,7 @@ export default function GameNavigation(props: Props) {
       icon: Building2,
       isActive: hasOwnedCities && props.activeTab === 'affairs',
       disabled: !hasOwnedCities,
-      title: hasOwnedCities ? '管理本方城池内政' : '当前势力暂无归属城池，暂不可理政',
+      title: hasOwnedCities ? '管理本方城池内政' : '当前城池非本方掌控，暂不可理政',
       onClick: () => {
         if (!hasOwnedCities) return;
         props.onSelect('affairs');

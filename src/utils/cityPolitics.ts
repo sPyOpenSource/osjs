@@ -14,6 +14,31 @@ export interface CityControllerActionState {
   canDissolve: boolean;
 }
 
+/**
+ * Determine whether the player's active faction controls the currently selected city.
+ * Accepts either city id or display name for `currentCity`.
+ */
+export function doesFactionControlCity({
+  cityOwnership,
+  cities,
+  currentCity,
+  playerFactionId,
+}: {
+  cityOwnership: Record<string, string>;
+  cities: { id: string; name?: string }[];
+  currentCity: string;
+  playerFactionId?: string;
+}): boolean {
+  if (!playerFactionId || playerFactionId === 'ronin' || !currentCity) {
+    return false;
+  }
+  const matchedCity = cities.find(c => c.id === currentCity || c.name === currentCity);
+  if (!matchedCity) {
+    return false;
+  }
+  return (cityOwnership[matchedCity.id] || 'ronin') === playerFactionId;
+}
+
 const RULER_HONORIFIC_RE = /(大帝|一世|二世|女王|单于)$/;
 
 /**

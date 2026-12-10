@@ -22,6 +22,7 @@ import { createInitialDiplomacyState } from '../../utils/diplomacy';
 import { createInitialMigrationState, MigrationCityRef } from '../../utils/migrations';
 import { advanceWorld, campaignTick, createWorldState } from '../../utils/geopolitics';
 import { createRpgCharacter } from '../../utils/rpg';
+import { doesFactionControlCity } from '../../utils/cityPolitics';
 import { ALL_QUESTS } from '../../data/quests';
 import { FACTIONS, FAMOUS_OFFICERS, FAMOUS_RELATIONSHIPS, SCENARIOS } from '../../data';
 import { Officer } from '../../types';
@@ -131,16 +132,12 @@ describe('Cross-Page Integration (InternalAffairs canonical props)', () => {
     assert.ok(!html.includes('id="btn-select-officer-caocao"'), 'expected no wei officers');
   });
 
-  test('renders city selector driven by currentCityId prop', () => {
+  test('renders selected city title driven by currentCityId prop without city pill switcher bar', () => {
     // '许昌' is index 1, not the local-state default (index 0 = 成都), so this
     // only passes once InternalAffairs consumes the canonical prop.
     const html = render({ currentCityId: '许昌' });
-    assert.ok(html.includes('许昌'), 'expected selected city name in markup');
-    const cityPills = html.match(/>许昌</g);
-    assert.ok(cityPills && cityPills.length >= 1, 'expected 许昌 city pill rendered');
-    for (const capital of ['长安', '建业', '君士坦丁堡', '伦敦', '巴黎', '莫斯科']) {
-      assert.ok(html.includes(`>${capital}<`), `expected ${capital} capital pill rendered`);
-    }
+    assert.ok(html.includes('许昌 · 内政'), 'expected selected city name in header');
+    assert.ok(!html.includes('>君士坦丁堡<'), 'expected removed city pill switcher bar');
   });
 
   test('falls back to first city (成都) when currentCityId does not match', () => {
@@ -159,10 +156,11 @@ describe('Cross-Page Integration (InternalAffairs canonical props)', () => {
     assert.ok(html.includes('关羽'), 'expected guanyu name in markup');
   });
 
-  test('hides cities that do not belong to playerFactionId when cityOwnership is provided', () => {
+  test('excludes unowned cities and shows unlanded status for ronin when cityOwnership is provided', () => {
     const html = render({
       playerFactionId: 'shu',
       playerFactionName: '蜀汉',
+      currentCityId: '许昌',
       cityOwnership: {
         chengdu: 'shu',
         jingzhou: 'shu',
@@ -173,11 +171,8 @@ describe('Cross-Page Integration (InternalAffairs canonical props)', () => {
       },
       cities: CITIES,
     });
-    assert.ok(html.includes('>成都<'), 'expected owned preset city 成都');
-    assert.ok(html.includes('>荆州<'), 'expected owned campaign city 荆州');
-    for (const enemyCity of ['许昌', '洛阳', '罗马', '伦敦', '巴黎', '莫斯科', '长安', '建业', '君士坦丁堡']) {
-      assert.ok(!html.includes(`>${enemyCity}<`), `expected unowned city ${enemyCity} to be hidden`);
-    }
+    assert.ok(html.includes('成都 · 内政'), 'expected fallback to owned city 成都 rather than unowned 许昌');
+    assert.ok(!html.includes('许昌 · 内政'), 'expected unowned city 许昌 excluded');
 
     const roninHtml = render({
       playerFactionId: 'ronin',
@@ -188,8 +183,8 @@ describe('Cross-Page Integration (InternalAffairs canonical props)', () => {
       },
       cities: CITIES,
     });
-    assert.ok(roninHtml.includes('暂无归属本方势力的城池'), 'expected empty city message for ronin');
-    assert.ok(!roninHtml.includes('>成都<'), 'expected unowned chengdu hidden for ronin');
+    assert.ok(roninHtml.includes('在野游侠 · 暂未据城'), 'expected unlanded status for ronin');
+    assert.ok(!roninHtml.includes('成都 · 内政'), 'expected unowned chengdu excluded for ronin');
   });
 });
 
@@ -1533,11 +1528,19 @@ describe('Scene3DViewer & 3D Navigation Triggers', () => {
       'expected #tab-affairs enabled by default when hasOwnedCities is not false',
     );
 
-    const noCitiesNavHtml = renderToStaticMarkup(
+    const foreignCityControlled = doesFactionControlCity({
+      cityOwnership: { chengdu: 'shu', luoyang: 'wei' },
+      cities: CITIES,
+      currentCity: '洛阳',
+      playerFactionId: 'shu',
+    });
+    assert.equal(foreignCityControlled, false, 'expected foreign current city not to allow internal affairs even when owning other cities');
+
+    const unownedCurrentCityNavHtml = renderToStaticMarkup(
       <GameNavigation
         activeTab="affairs"
-        currentCityName="成都"
-        hasOwnedCities={false}
+        currentCityName="洛阳"
+        hasOwnedCities={foreignCityControlled}
         onSelect={noop}
         year={190}
         month={1}
@@ -1550,9 +1553,10 @@ describe('Scene3DViewer & 3D Navigation Triggers', () => {
         onMonth={noop}
       />,
     );
-    const disabledAffairsBtn = buttonTag(noCitiesNavHtml, 'tab-affairs');
-    assert.ok(disabledAffairsBtn.includes('disabled'), 'expected #tab-affairs disabled when player owns no cities');
+    const disabledAffairsBtn = buttonTag(unownedCurrentCityNavHtml, 'tab-affairs');
+    assert.ok(disabledAffairsBtn.includes('disabled'), 'expected #tab-affairs disabled when player does not control current city');
     assert.ok(disabledAffairsBtn.includes('aria-pressed="false"'), 'expected #tab-affairs not pressed when disabled');
+    assert.ok(disabledAffairsBtn.includes('当前城池非本方掌控'), 'expected disabled tooltip to explain lack of current city control');
 
     const groupMatch = navHtml.match(/<div[^>]*id="tab-group-officers"[\s\S]*?<\/div>/);
     assert.ok(groupMatch, 'expected #tab-group-officers container');

@@ -750,14 +750,6 @@ export default function InternalAffairs({
     onAdvanceMonth();
   };
 
-  // Reset city defaults
-  const handleSwitchCity = (idx: number) => {
-    const nextCity = visibleCities[idx];
-    if (!nextCity) return;
-    setCityState(nextCity);
-    onSetCurrentCity?.(nextCity.cityName);
-  };
-
   return (
     <div className="flex flex-col gap-6 animate-fadeIn pb-12 font-sans select-none">
       
@@ -776,29 +768,6 @@ export default function InternalAffairs({
                   ? `${playerFactionName || '当前势力'} · 暂未据城`
                   : `${cityState.cityName} · 内政`}
               </h2>
-            </div>
-
-            {/* City Preset Switcher Pills (filtered to player's owned cities when cityOwnership is active) */}
-            <div className="flex flex-wrap gap-1.5 mt-3.5">
-              {visibleCities.length === 0 ? (
-                <span className="text-xs text-slate-400 font-serif">
-                  暂无归属本方势力的城池
-                </span>
-              ) : (
-                visibleCities.map((c, idx) => (
-                  <button
-                    key={c.cityName}
-                    onClick={() => handleSwitchCity(idx)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-serif transition-all cursor-pointer ${
-                      displayCityIndex === idx
-                        ? 'bg-amber-500 text-slate-950 font-bold shadow'
-                        : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 border border-slate-800'
-                    }`}
-                  >
-                    {c.cityName}
-                  </button>
-                ))
-              )}
             </div>
           </div>
 

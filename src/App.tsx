@@ -12,7 +12,7 @@ import {
 } from './utils/party';
 import { pairKey } from './utils/geopolitics';
 import { completeObjective, isQuestComplete, markQuestCompleted } from './utils/quest';
-import { CoupChallenge, CoupResolution } from './utils/cityPolitics';
+import { CoupChallenge, CoupResolution, doesFactionControlCity } from './utils/cityPolitics';
 import OfficerCard from './components/OfficerCard';
 import AvatarRenderer from './components/AvatarRenderer';
 import TacticalMap, { CITIES, getScenarioDefaultOwnership } from './components/TacticalMap';
@@ -316,17 +316,6 @@ export default function App() {
     [officers, party.protagonistId, playerFactions]
   );
 
-  const playerHasCities = useMemo(() => {
-    if (!activePlayerFactionId || activePlayerFactionId === 'ronin') return false;
-    return Object.values(cityOwnership).some(owner => owner === activePlayerFactionId);
-  }, [cityOwnership, activePlayerFactionId]);
-
-  useEffect(() => {
-    if (activeTab === 'affairs' && !playerHasCities) {
-      setActiveTab('map');
-    }
-  }, [activeTab, playerHasCities]);
-
   // Recruit a companion: max MAX_COMPANIONS companions, never the protagonist,
   // and blocked when personal rivalry or hostile diplomacy causes a refusal.
   const onRecruit = useCallback((officerId: string) => {
@@ -554,6 +543,23 @@ export default function App() {
     const starterCity = starter?.homeCity || resolveOfficerCityName(starter) || '成都';
     return pickNonSelfOfficer(FAMOUS_OFFICERS, defaultProtagonistId, undefined, starterCity)?.id ?? '';
   });
+
+  const controlsCurrentCity = useMemo(
+    () =>
+      doesFactionControlCity({
+        cityOwnership,
+        cities: CITIES,
+        currentCity: currentCityId,
+        playerFactionId: activePlayerFactionId,
+      }),
+    [cityOwnership, currentCityId, activePlayerFactionId],
+  );
+
+  useEffect(() => {
+    if (activeTab === 'affairs' && !controlsCurrentCity) {
+      setActiveTab('map');
+    }
+  }, [activeTab, controlsCurrentCity]);
 
   const spotlightCandidates = useMemo(
     () => getSpotlightOfficerCandidates(officers, protagonistId, currentCityId),
@@ -1470,9 +1476,9 @@ export default function App() {
           activeTab={activeTab}
           activeMapTab={currentMapTab}
           currentCityName={currentCityId}
-          hasOwnedCities={playerHasCities}
+          hasOwnedCities={controlsCurrentCity}
           onSelect={(tab) => {
-            if (tab === 'affairs' && !playerHasCities) return;
+            if (tab === 'affairs' && !controlsCurrentCity) return;
             if (soundEnabled) playClickSound();
             setActiveTab(tab);
             if (tab === 'map' && currentMapTab === 'city-view') {

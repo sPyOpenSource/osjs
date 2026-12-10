@@ -5,6 +5,7 @@ import {
   applyClaimCity,
   applyCoupCity,
   applyDissolveFaction,
+  doesFactionControlCity,
   evaluateWarSiegeOutcome,
   getCityControllerActionState,
   isOfficerFactionLeader,
@@ -419,6 +420,68 @@ test('war pacing presets calm rival/autoplay intervals and throttle AI counter-a
       pacing: 'low',
       cityLost: false,
       roll: 0.35,
+    }),
+    false,
+  );
+});
+
+test('doesFactionControlCity checks control of the current city rather than overall faction territory', () => {
+  const cities = [
+    { id: 'chengdu', name: '成都' },
+    { id: 'luoyang', name: '洛阳' },
+    { id: 'guangzong', name: '广宗' },
+  ];
+  const ownership = {
+    chengdu: 'shu',
+    luoyang: 'wei',
+    guangzong: 'ronin',
+  };
+
+  assert.equal(
+    doesFactionControlCity({
+      cityOwnership: ownership,
+      cities,
+      currentCity: '成都',
+      playerFactionId: 'shu',
+    }),
+    true,
+  );
+  assert.equal(
+    doesFactionControlCity({
+      cityOwnership: ownership,
+      cities,
+      currentCity: 'chengdu',
+      playerFactionId: 'shu',
+    }),
+    true,
+  );
+  // Player owns 成都, but currently selected city is enemy-controlled 洛阳 -> false
+  assert.equal(
+    doesFactionControlCity({
+      cityOwnership: ownership,
+      cities,
+      currentCity: '洛阳',
+      playerFactionId: 'shu',
+    }),
+    false,
+  );
+  // Currently selected city is unowned 广宗 -> false
+  assert.equal(
+    doesFactionControlCity({
+      cityOwnership: ownership,
+      cities,
+      currentCity: '广宗',
+      playerFactionId: 'shu',
+    }),
+    false,
+  );
+  // Ronin / unaligned player -> false
+  assert.equal(
+    doesFactionControlCity({
+      cityOwnership: ownership,
+      cities,
+      currentCity: '成都',
+      playerFactionId: 'ronin',
     }),
     false,
   );

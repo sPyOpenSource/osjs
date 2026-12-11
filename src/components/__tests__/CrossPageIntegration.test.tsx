@@ -761,6 +761,7 @@ describe('RelationshipTree Root Officer Faction Filter', () => {
     assert.ok(!rootSelect.includes('value="caocao"'), 'expected rival officer caocao excluded from root select');
     // Cross-faction rival node still appears in the expanded relationship tree
     assert.ok(html.includes('data-testid="rel-tree-node-caocao"'), 'expected rival node in tree graph');
+    assert.ok(!html.includes('rel-tree-hubs'), 'expected removed hub chips strip not to render');
   });
 
   test('renders empty option in #rel-tree-root-select when playerFactionId has no officers', () => {

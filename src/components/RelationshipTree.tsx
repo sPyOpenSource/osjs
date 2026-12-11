@@ -350,22 +350,6 @@ export default function RelationshipTree({
         )}
       </div>
 
-      {viewMode === 'tree' && treeResult.hubOfficers.length > 0 && (
-        <div className="rel-tree-hubs">
-          <span className="trade-muted">核心枢纽人物：</span>
-          {treeResult.hubOfficers.map(({ officer, degree }) => (
-            <button
-              key={officer.id}
-              type="button"
-              className={`rel-tree-hub-chip ${officer.id === rootOfficerId ? 'is-active' : ''}`}
-              onClick={() => handleReroot(officer)}
-            >
-              {officer.name} ({degree})
-            </button>
-          ))}
-        </div>
-      )}
-
       {viewMode === 'tree' ? (
         treeResult.root ? (
           <div className="rel-tree-canvas">
@@ -383,7 +367,7 @@ export default function RelationshipTree({
                   {renderTreeNode(treeResult.root)}
                 </ul>
                 <p className="trade-muted">
-                  {treeResult.root.officer.name} 在当前筛选条件下暂无对外羁绊；可在上方锻造工坊添加，或点击“核心枢纽人物”切换根节点。
+                  {treeResult.root.officer.name} 在当前筛选条件下暂无对外羁绊；可从上方下拉框切换树根中心人物。
                 </p>
               </div>
             ) : (

@@ -562,7 +562,7 @@ export default function ProtagonistProfile({
           {/* Visual Peer / Companion Avatar Roster */}
           <div className="self-peers-block">
             <div className="self-block-title">
-              <Heart size={12} aria-hidden="true" /> 同袍
+              <Heart size={12} aria-hidden="true" /> 同僚
             </div>
             {visualPeers.length > 0 ? (
               <div className="self-peers-grid">

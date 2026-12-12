@@ -1101,7 +1101,7 @@ describe('ProtagonistProfile & StartMenu Self Information', () => {
     assert.ok(html.includes('幽州涿郡'), 'expected origin');
     assert.ok(html.includes('雌雄双股剑'), 'expected equipped weapon');
     assert.ok(html.includes('武+5 魅+4'), 'expected equipment bonus summary');
-    assert.ok(html.includes('关羽'), 'expected companion portrait tile');
+    assert.ok(!html.includes('self-peers-block'), 'expected removed peers block to stay removed');
     assert.ok(html.includes('id="btn-focus-self-advisor"'), 'expected advisor focus button');
     assert.ok(!html.includes('id="select-self-protagonist"'), 'expected removed protagonist switcher to stay removed');
     assert.ok(!html.includes('id="btn-edit-self-profile"'), 'expected removed edit button to stay removed');

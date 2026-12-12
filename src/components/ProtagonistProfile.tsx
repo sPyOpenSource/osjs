@@ -7,7 +7,6 @@ import {
   Flame,
   Gem,
   Handshake,
-  Heart,
   MapPin,
   Scale,
   Scroll,
@@ -55,15 +54,6 @@ export interface ProtagonistProfileProps {
   onFocusAdvisor?: (officer: Officer) => void;
   onOpenCreator?: () => void;
 }
-
-const RELATION_SHORT: Record<RelationshipRelation['type'], { tag: string; full: string }> = {
-  'Sworn Brother': { tag: '义', full: '义结金兰' },
-  Spouse: { tag: '缘', full: '结发良缘' },
-  Lord: { tag: '君', full: '君臣效忠' },
-  Confidant: { tag: '知', full: '莫逆知己' },
-  Trust: { tag: '信', full: '至信之交' },
-  Rival: { tag: '敌', full: '宿敌对手' },
-};
 
 const STAT_META: Array<{
   key: keyof OfficerStats;
@@ -290,54 +280,6 @@ export default function ProtagonistProfile({
     [seasonal.stats, equipmentBonuses],
   );
 
-  const officerMap = useMemo(() => new Map(officers.map(o => [o.id, o])), [officers]);
-
-  const visualPeers = useMemo(() => {
-    const seen = new Set<string>();
-    const list: Array<{
-      id: string;
-      name: string;
-      officer?: Officer;
-      tag: string;
-      full: string;
-      isCompanion: boolean;
-    }> = [];
-
-    for (const cid of party.companionIds) {
-      if (cid === protagonist.id || seen.has(cid)) continue;
-      seen.add(cid);
-      const off = officerMap.get(cid);
-      list.push({
-        id: cid,
-        name: off?.name ?? cid,
-        officer: off,
-        tag: '随',
-        full: '随行副将',
-        isCompanion: true,
-      });
-    }
-
-    for (const r of relationships) {
-      if (r.fromOfficerId !== protagonist.id && r.toOfficerId !== protagonist.id) continue;
-      const peerId = r.fromOfficerId === protagonist.id ? r.toOfficerId : r.fromOfficerId;
-      if (seen.has(peerId)) continue;
-      seen.add(peerId);
-      const off = officerMap.get(peerId);
-      const meta = RELATION_SHORT[r.type] ?? { tag: '交', full: r.type };
-      list.push({
-        id: peerId,
-        name: off?.name ?? peerId,
-        officer: off,
-        tag: meta.tag,
-        full: meta.full,
-        isCompanion: false,
-      });
-      if (list.length >= 6) break;
-    }
-
-    return list;
-  }, [party.companionIds, relationships, protagonist.id, officerMap]);
-
   const diplomaticSummary = useMemo(() => {
     const playerF = protagonist.factionId;
     if (!playerF || playerF === 'ronin') {
@@ -557,36 +499,6 @@ export default function ProtagonistProfile({
                 </div>
               );
             })}
-          </div>
-
-          {/* Visual Peer / Companion Avatar Roster */}
-          <div className="self-peers-block">
-            <div className="self-block-title">
-              <Heart size={12} aria-hidden="true" /> 同僚
-            </div>
-            {visualPeers.length > 0 ? (
-              <div className="self-peers-grid">
-                {visualPeers.map(peer => (
-                  <div
-                    key={peer.id}
-                    className="self-peer-tile"
-                    title={`${peer.name} · ${peer.full}`}
-                  >
-                    {peer.officer ? (
-                      <AvatarRenderer style={peer.officer.avatarStyle} size={34} />
-                    ) : (
-                      <div className="self-peer-fallback">{peer.name.slice(0, 1)}</div>
-                    )}
-                    <div className="self-peer-info">
-                      <strong>{peer.name}</strong>
-                      <span>{peer.tag}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="self-empty-visual">—</div>
-            )}
           </div>
 
           {/* Visual Trait / Skill Strip */}

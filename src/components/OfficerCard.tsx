@@ -139,6 +139,7 @@ export default function OfficerCard({
   const [isGeneratingBio, setIsGeneratingBio] = useState(false);
   const [localBio, setLocalBio] = useState(officer.biography);
   const [promoSuccessMessage, setPromoSuccessMessage] = useState<string | null>(null);
+  const [bioNotice, setBioNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setLocalBio(officer.biography);
@@ -152,7 +153,7 @@ export default function OfficerCard({
     const nextInfo = getPromotionInfo(officer.stats, nextLvl, officer.isGlobalLeader);
 
     if (currentLvl >= nextInfo.maxLevel) {
-      alert(`晋升失败：${officer.name} 当前能力的晋升上限为 ${nextInfo.maxLevel} 阶。\n其封爵受限于其最高武将五维属性「${nextInfo.primaryAttributeName}」（数值 ${nextInfo.primaryAttributeValue}）。\n如欲晋升极位大都督、元老院首席执政官或普天转轮圣王，其某项功绩属性需要通过沙场历练突破对应值（70/80/90+）！`);
+      setPromoSuccessMessage(`晋升上限：当前最高属性「${nextInfo.primaryAttributeName} ${nextInfo.primaryAttributeValue}」仅支持封至 ${nextInfo.maxLevel} 阶（突破 70/80/90 可解锁更高爵位）。`);
       return;
     }
 
@@ -178,9 +179,10 @@ export default function OfficerCard({
 
   const handleGenerateBioAI = async () => {
     if (!onGenerateBio) {
-      alert('AI 史官正在连接军事天盘，请稍候。');
+      setBioNotice('史官暂未连接军事天盘，请稍候重试。');
       return;
     }
+    setBioNotice(null);
     setIsGeneratingBio(true);
     try {
       const biography = await onGenerateBio(officer);
@@ -190,7 +192,7 @@ export default function OfficerCard({
       }
     } catch (err: any) {
       console.warn('[OfficerCard] Generate bio notice:', err?.message || err);
-      alert(err.message || '生成列传失败。请检查秘钥或重试。');
+      setBioNotice(err?.message || '生成列传失败，请稍后重试。');
     } finally {
       setIsGeneratingBio(false);
     }
@@ -378,7 +380,7 @@ export default function OfficerCard({
         <div className="mt-5 pt-4 border-t border-slate-800/40 space-y-3">
           <div className="flex justify-between items-center">
             <span className="text-xs font-mono text-slate-400 flex items-center gap-1">
-              <Award size={12} className="text-amber-500 animate-pulse" /> 功勋爵位晋升
+              <Award size={12} className="text-amber-500" /> 功勋爵位晋升
             </span>
             <span className="text-[10px] text-slate-500 font-mono">
               封号上限: {promoInfo.maxLevel}阶 (依其最高五维)
@@ -408,7 +410,7 @@ export default function OfficerCard({
             </div>
 
             {promoSuccessMessage && (
-              <div className="text-[11px] text-amber-400 bg-amber-950/40 border border-amber-900/40 py-2 px-3 rounded-lg text-center font-serif leading-relaxed animate-pulse">
+              <div role="status" className="text-[11px] text-amber-300 bg-amber-950/40 border border-amber-900/50 py-2 px-3 rounded-lg text-center font-serif leading-relaxed">
                 {promoSuccessMessage}
               </div>
             )}
@@ -446,6 +448,12 @@ export default function OfficerCard({
                 {isGeneratingBio ? '史官编篡中...' : 'AI 撰写列传'}
               </button>
             </div>
+            {bioNotice && (
+              <div role="alert" className="mb-2 text-[11px] text-rose-200 bg-rose-950/40 border border-rose-500/35 px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2">
+                <span>{bioNotice}</span>
+                <button type="button" onClick={() => setBioNotice(null)} className="text-rose-300 hover:text-white cursor-pointer" aria-label="关闭提示">✕</button>
+              </div>
+            )}
             <p className="text-xs text-slate-300 leading-relaxed italic bg-slate-950/35 p-3 rounded-lg border border-slate-900 line-clamp-4 hover:line-clamp-none transition-all duration-200">
               {localBio || "尚未为此武将编篡列传。点击上方 [AI 撰写列传] 由史官为您书写生平！"}
             </p>

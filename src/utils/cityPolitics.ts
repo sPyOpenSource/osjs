@@ -9,6 +9,7 @@ export interface CityControllerActionState {
   isEnemyCity: boolean;
   isLeader: boolean;
   ownFactionCityCount: number;
+  isNeighborOfOwnFaction: boolean;
   canClaim: boolean;
   canCoup: boolean;
   canDissolve: boolean;
@@ -39,6 +40,63 @@ export function doesFactionControlCity({
   return (cityOwnership[matchedCity.id] || 'ronin') === playerFactionId;
 }
 
+/**
+ * Determine whether a faction controls at least one city on the map.
+ */
+export function doesFactionControlAnyCity({
+  cityOwnership,
+  cities,
+  playerFactionId,
+}: {
+  cityOwnership: Record<string, string>;
+  cities: { id: string }[];
+  playerFactionId?: string;
+}): boolean {
+  if (!playerFactionId || playerFactionId === 'ronin') {
+    return false;
+  }
+  return cities.some(city => (cityOwnership[city.id] || 'ronin') === playerFactionId);
+}
+
+/**
+ * Resolve the best starting city name when switching scenario or protagonist:
+ * prefer the protagonist's home city if their faction holds it, otherwise
+ * pick the first city held by their faction in the active scenario, falling
+ * back to their home city name or default fallback.
+ */
+export function resolveStarterCityName({
+  cities,
+  cityOwnership,
+  playerFactionId,
+  preferredCityName,
+  fallbackCityName = '成都',
+}: {
+  cities: { id: string; name: string }[];
+  cityOwnership: Record<string, string>;
+  playerFactionId?: string;
+  preferredCityName?: string;
+  fallbackCityName?: string;
+}): string {
+  const cleanPreferred = preferredCityName?.trim();
+  if (playerFactionId && playerFactionId !== 'ronin') {
+    if (cleanPreferred) {
+      const preferredCity = cities.find(c => c.name === cleanPreferred || c.id === cleanPreferred);
+      if (preferredCity && (cityOwnership[preferredCity.id] || 'ronin') === playerFactionId) {
+        return preferredCity.name;
+      }
+    }
+    const firstOwnedCity = cities.find(c => (cityOwnership[c.id] || 'ronin') === playerFactionId);
+    if (firstOwnedCity) {
+      return firstOwnedCity.name;
+    }
+  }
+  if (cleanPreferred) {
+    const matched = cities.find(c => c.name === cleanPreferred || c.id === cleanPreferred);
+    return matched ? matched.name : cleanPreferred;
+  }
+  return fallbackCityName;
+}
+
 const RULER_HONORIFIC_RE = /(大帝|一世|二世|女王|单于)$/;
 
 /**
@@ -57,10 +115,62 @@ export function isOfficerFactionLeader(
   return officerBase.length >= 2 && officerBase === rulerBase;
 }
 
+export const NEARBY_CITY_RADIUS = 12;
+export const MIN_NEARBY_CITIES = 3;
+
+export function getNearbyCitiesForOrigin<T extends { id: string; x: number; y: number }>(
+  originId: string,
+  cities: T[],
+): T[] {
+  if (!originId) return [];
+  const origin = cities.find(c => c.id === originId);
+  if (!origin) return [];
+  const ranked = cities
+    .filter(c => c.id !== originId)
+    .map(c => ({ city: c, dist: Math.hypot(c.x - origin.x, c.y - origin.y) }))
+    .sort((a, b) => a.dist - b.dist);
+  const withinRadius = ranked.filter(item => item.dist <= NEARBY_CITY_RADIUS);
+  const selected = withinRadius.length >= MIN_NEARBY_CITIES
+    ? withinRadius
+    : ranked.slice(0, MIN_NEARBY_CITIES);
+  return selected.map(item => item.city);
+}
+
+/**
+ * Determine whether `cityId` is a neighbor of at least one city controlled by `factionId`.
+ * When `factionId` holds no cities yet, any unowned city may serve as a starting base.
+ */
+export function isCityNeighborOfFaction({
+  cityId,
+  cityOwnership,
+  cities,
+  factionId,
+}: {
+  cityId: string;
+  cityOwnership: Record<string, string>;
+  cities: { id: string; x?: number; y?: number }[];
+  factionId?: string;
+}): boolean {
+  if (!factionId || factionId === 'ronin') return false;
+  const ownedCities = cities.filter(c => (cityOwnership[c.id] || 'ronin') === factionId);
+  if (ownedCities.length === 0) return true;
+  if (ownedCities.some(c => c.id === cityId)) return true;
+
+  const coordCities = cities.filter(
+    (c): c is { id: string; x: number; y: number } =>
+      typeof c.x === 'number' && typeof c.y === 'number',
+  );
+  if (coordCities.length !== cities.length) return true;
+
+  return ownedCities.some(owned =>
+    getNearbyCitiesForOrigin(owned.id, coordCities).some(nearby => nearby.id === cityId),
+  );
+}
+
 export interface CityControllerContext {
   cityId: string;
   cityOwnership: Record<string, string>;
-  cities: { id: string }[];
+  cities: { id: string; x?: number; y?: number }[];
   factions: Faction[];
   officers: Officer[];
   protagonistId?: string;
@@ -120,6 +230,12 @@ export function getCityControllerActionState({
   const isOwnCity = activePlayerFactionId !== 'ronin' && controllerId === activePlayerFactionId;
   const isEnemyCity = !isUnowned && !isOwnCity;
   const isLeader = isOfficerFactionLeader(protagonist, activeFaction);
+  const isNeighborOfOwnFaction = isCityNeighborOfFaction({
+    cityId,
+    cityOwnership,
+    cities,
+    factionId: activePlayerFactionId !== 'ronin' ? activePlayerFactionId : bannerFactionId,
+  });
 
   return {
     controllerId,
@@ -130,6 +246,7 @@ export function getCityControllerActionState({
     isEnemyCity,
     isLeader,
     ownFactionCityCount,
+    isNeighborOfOwnFaction,
     canClaim: isUnowned && bannerFactionId !== 'ronin',
     canCoup: isEnemyCity && bannerFactionId !== 'ronin',
     canDissolve: isLeader && ownFactionCityCount > 0,

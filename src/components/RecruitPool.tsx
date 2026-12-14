@@ -63,6 +63,7 @@ export default function RecruitPool({
             <li key={officer.id} data-testid={`recruit-card-${officer.id}`}>
               <Button
                 data-testid={`btn-recruit-${officer.id}`}
+                aria-label={isRefused ? `${officer.name}（${refusal?.shortLabel ?? '关系交恶拒召'}）` : `招募 ${officer.name}`}
                 disabled={atLimit}
                 title={isRefused ? refusal?.reason : undefined}
                 onClick={() => onRecruit(officer.id)}
@@ -87,6 +88,7 @@ export default function RecruitPool({
                       {rating.letter}
                     </span>
                   </span>
+                  {!isRefused && <span className="recruit-pool-cta">招募</span>}
                 </span>
                 {isRefused && (
                   <span

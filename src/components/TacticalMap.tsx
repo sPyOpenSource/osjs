@@ -49,6 +49,7 @@ import {
   CoupResolution,
   applyDissolveFaction,
   getCityControllerActionState,
+  getNearbyCitiesForOrigin,
   isPlayerFactionInBattle,
   planAiCounterAttack,
   resolveWarBattleOwnership,
@@ -358,22 +359,8 @@ export const CITIES: City[] = [
   { id: 'jiaozhi', name: '交趾', pinyin: 'Jiaozhi', x: 72, y: 75, region: '交广', theater: 'southeast', cityType: 'trade', basePopulation: 115000, description: '汉末士燮割据岭南交州之治所（今越南红河三角洲龙编）。百越通海第一大港，输出象牙、翡翠与南珠，后归孙吴。' }
 ];
 
-const NEARBY_CITY_RADIUS = 12;
-const MIN_NEARBY_CITIES = 3;
-
 export function getNearbyTargetCities(originId: string, cities: City[] = CITIES): City[] {
-  if (!originId) return [];
-  const origin = cities.find(c => c.id === originId);
-  if (!origin) return [];
-  const ranked = cities
-    .filter(c => c.id !== originId)
-    .map(c => ({ city: c, dist: Math.hypot(c.x - origin.x, c.y - origin.y) }))
-    .sort((a, b) => a.dist - b.dist);
-  const withinRadius = ranked.filter(item => item.dist <= NEARBY_CITY_RADIUS);
-  const selected = withinRadius.length >= MIN_NEARBY_CITIES
-    ? withinRadius
-    : ranked.slice(0, MIN_NEARBY_CITIES);
-  return selected.map(item => item.city);
+  return getNearbyCitiesForOrigin(originId, cities);
 }
 
 // Helper to get initial ownership according to scenario
@@ -867,6 +854,19 @@ export default function TacticalMap({
   const setPlayerGold = onGoldChange ?? setLocalPlayerGold;
   const [playerInventory, setPlayerInventory] = useState<string[]>([]);
   const [interiorLogs, setInteriorLogs] = useState<string[]>(['你已勒马顿足，进入华夏古都，巡察九郡风物。']);
+  const [mapToast, setMapToast] = useState<{ id: number; tone: 'info' | 'warn' | 'success'; text: string } | null>(null);
+  const mapToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pushMapToast = (text: string, tone: 'info' | 'warn' | 'success' = 'info') => {
+    if (mapToastTimerRef.current) clearTimeout(mapToastTimerRef.current);
+    setMapToast({ id: Date.now(), tone, text });
+    mapToastTimerRef.current = setTimeout(() => {
+      setMapToast(null);
+      mapToastTimerRef.current = null;
+    }, 6500);
+  };
+  useEffect(() => () => {
+    if (mapToastTimerRef.current) clearTimeout(mapToastTimerRef.current);
+  }, []);
   const [localQuestStates, setLocalQuestStates] = useState<QuestState[]>(INITIAL_QUEST_STATES);
   const questStates = onCompleteQuestObjective ? (initialQuestStates ?? INITIAL_QUEST_STATES) : localQuestStates;
   const completedQuestIdsRef = useRef<Set<string>>(new Set());
@@ -1707,6 +1707,7 @@ export default function TacticalMap({
 
   // Claim an unowned (ronin) city for the player's banner faction
   const handleClaimCity = (cityId: string) => {
+    if (!cityActionState.isNeighborOfOwnFaction) return;
     const city = CITIES.find(c => c.id === cityId);
     const res = applyClaimCity(cityOwnership, cityId, cityActionState.bannerFactionId);
     if (!res.ok) return;
@@ -2182,7 +2183,7 @@ export default function TacticalMap({
   // Palace Actions
   const handleMobilization = () => {
     if (playerGold < 150) {
-      alert("【钱粮不足】官府调配劳役需要 150 黄金！");
+      pushMapToast('【钱粮不足】官府调配劳役需要 150 黄金。', 'warn');
       return;
     }
     setPlayerGold(prev => prev - 150);
@@ -2195,12 +2196,13 @@ export default function TacticalMap({
       `【官府政令】你拨付 150 黄金，重整了 [${selectedCity.name}] 的防备度，提升 12 点。`,
       ...prev
     ]);
+    pushMapToast(`[${selectedCity.name}] 城防重整完成，防御提升 12 点。`, 'success');
   };
 
   const handleRelievePoverty = () => {
     const currentStats = cityStats[selectedCity.id] || { prosperity: 70, defense: 70, grain: 1000, population: 100000 };
     if (currentStats.grain < 300) {
-      alert("【粮仓不足】城中储备粮低于 300 石，无法恩放赈灾！");
+      pushMapToast('【粮仓不足】城中储备粮低于 300 石，无法开仓赈灾。', 'warn');
       return;
     }
     setCityStats(prev => {
@@ -2214,6 +2216,7 @@ export default function TacticalMap({
       `【大放军粮】开仓赈济灾民 300 石！[${selectedCity.name}] 繁荣度提升 8%，流民归附使人口增加了 6,000 人。`,
       ...prev
     ]);
+    pushMapToast(`[${selectedCity.name}] 开仓赈济 300 石军粮，繁荣度 +8%，人口 +6,000。`, 'success');
   };
 
   const handleConsultRuler = () => {
@@ -2225,9 +2228,9 @@ export default function TacticalMap({
       ronin: `【中立隐士】叹曰：“龙潜深渊，虎啸林莽。此地暂无强权相制，将军若有用世之心，当多结英豪以固社稷。”`
     };
     const text = quotes[selectedCityControllerId] || quotes.ronin;
-    alert(text);
+    pushMapToast(text, 'info');
     setInteriorLogs(prev => [
-      `【晋面求计】虚心拜访。老臣告诫：${text.slice(0, 48)}...`,
+      `【晋面求计】${text}`,
       ...prev
     ]);
   };
@@ -2235,7 +2238,7 @@ export default function TacticalMap({
   // Market Actions
   const handleInvestCommerce = () => {
     if (playerGold < 100) {
-      alert("【黄金不足】商业投资起步需 100 黄金！");
+      pushMapToast('【黄金不足】商业投资起步需 100 黄金。', 'warn');
       return;
     }
     setPlayerGold(prev => prev - 100);
@@ -2249,11 +2252,12 @@ export default function TacticalMap({
       `【招商兴市】拨付 100 黄金开创通商，繁荣度增加 10%，仓备岁入增加 500 石！`,
       ...prev
     ]);
+    pushMapToast(`[${selectedCity.name}] 招商兴市奏效，繁荣度 +10%，粮仓 +500 石。`, 'success');
   };
 
   const handleBuyGrain = () => {
     if (playerGold < 120) {
-      alert("【黄金不足】商肆大宗屯粮需要 120 黄金！");
+      pushMapToast('【黄金不足】商肆大宗屯粮需要 120 黄金。', 'warn');
       return;
     }
     setPlayerGold(prev => prev - 120);
@@ -2266,15 +2270,16 @@ export default function TacticalMap({
       `【市榷平粜】你斥资 120 黄金向市贾购粮 800 石充盈粮库！`,
       ...prev
     ]);
+    pushMapToast(`购入 800 石军粮入 [${selectedCity.name}] 粮库。`, 'success');
   };
 
   const handleBuyTreasure = (item: typeof MARKET_ITEMS[0]) => {
     if (playerGold < item.cost) {
-      alert(`【黄金不足】购置珍珑 [${item.name}] 尚差 ${item.cost - playerGold} 黄金！`);
+      pushMapToast(`【黄金不足】购置 [${item.name}] 尚差 ${item.cost - playerGold} 黄金。`, 'warn');
       return;
     }
     if (playerInventory.includes(item.name)) {
-      alert("【传世瑰宝】你已身怀此传家异宝，不可贪心兼得！");
+      pushMapToast('【传世瑰宝】你已身怀此宝，无需重复购置。', 'info');
       return;
     }
     setPlayerGold(prev => prev - item.cost);
@@ -2283,6 +2288,7 @@ export default function TacticalMap({
       `【购置重宝】你以 ${item.cost} 黄金购得重宝 【${item.name}】！(${item.bonus})`,
       ...prev
     ]);
+    pushMapToast(`购得重宝【${item.name.split(' (')[0]}】（${item.bonus}）。`, 'success');
   };
 
   // Tavern Actions
@@ -2295,9 +2301,10 @@ export default function TacticalMap({
       { name: '郭嘉 (奉孝)', quote: '“酒中自有名将策。将军巡视至此，此饮痛快！十胜之论定矣！”' }
     ];
     const rolled = pool[Math.floor(Math.random() * pool.length)];
-    alert(`【斗酒偶遇】你与客席下的名士【${rolled.name}】把盏畅谈！\n\n${rolled.quote}`);
+    const msg = `【斗酒偶遇】你与客席下的名士【${rolled.name}】把盏畅谈！${rolled.quote}`;
+    pushMapToast(msg, 'info');
     setInteriorLogs(prev => [
-      `【酒馆探贤】你在喧闹声中，结纳了当世奇才【${rolled.name}】。`,
+      `【酒馆探贤】${rolled.name}：${rolled.quote}`,
       ...prev
     ]);
   };
@@ -2310,9 +2317,9 @@ export default function TacticalMap({
       "【斥候信】汉中张鲁广设汉中五斗米教，民心归化，各部将卒皆受道印，城邦意志高昂。"
     ];
     const r = rumors[Math.floor(Math.random() * rumors.length)];
-    alert(r);
+    pushMapToast(r, 'info');
     setInteriorLogs(prev => [
-      `【酒馆传报】打探得四方秘史：${r}`,
+      `【酒馆传报】${r}`,
       ...prev
     ]);
   };
@@ -2371,7 +2378,7 @@ export default function TacticalMap({
 
   const handleRecruitSpecialRegiment = (regName: string, regCost: number) => {
     if (playerGold < regCost) {
-      alert(`【黄金不足】招纳 elite [${regName}] 精兵尚差 ${regCost - playerGold} 黄金！`);
+      pushMapToast(`【黄金不足】招纳 [${regName}] 精兵尚差 ${regCost - playerGold} 黄金。`, 'warn');
       return;
     }
     setPlayerGold(prev => prev - regCost);
@@ -2385,6 +2392,7 @@ export default function TacticalMap({
       `【虎将召选】你拔付 ${regCost} 黄金大举募得了精兵王牌 【${regName}】 8,000 精卒归统！城池防务暴增 8点。`,
       ...prev
     ]);
+    pushMapToast(`募得精锐【${regName}】8,000 卒，[${selectedCity.name}] 城防 +8。`, 'success');
   };
 
   // Guard Gates Actions
@@ -2420,7 +2428,7 @@ export default function TacticalMap({
     options?: { autoDeploy?: boolean; attackingTroops?: number; triggerSource?: 'manual' | 'autoplay' | 'rivals' },
   ) => {
     if (origId === targId) {
-      alert('请选择不同的起源地与目的地，大军无法在同地远征调配！');
+      pushMapToast('请选择不同的发兵源与攻伐地，大军无法在同地出征。', 'warn');
       return;
     }
 
@@ -2769,7 +2777,7 @@ export default function TacticalMap({
     });
 
     if (candidates.length === 0) {
-      alert('天下兵势未定，尚无可用将领之城！');
+      pushMapToast('天下兵势未定，尚无同时拥有掌控城池与驻将的势力。', 'warn');
       return;
     }
 
@@ -2905,6 +2913,25 @@ export default function TacticalMap({
         </div></details>
       </div>
       {(autoPlay || rivalsOn) && <div className="map-activity" aria-live="polite">{autoPlay && <p>{autoStatus}</p>}{rivalsOn && <p>{rivalLogs[0]}</p>}</div>}
+
+      {mapToast && (
+        <div
+          id="map-inline-toast"
+          role="status"
+          aria-live="polite"
+          className={`map-toast is-${mapToast.tone}`}
+        >
+          <span>{mapToast.text}</span>
+          <button
+            type="button"
+            onClick={() => setMapToast(null)}
+            className="map-toast-close"
+            aria-label="关闭通知"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {selectedScenario.year === 2026 && pending2026Events.length > 0 && mapTab !== 'world-2026' && (
         <div className="world2026-alert-banner" role="status">
@@ -4238,9 +4265,18 @@ export default function TacticalMap({
                       <button
                         id="btn-city-claim"
                         type="button"
+                        disabled={!cityActionState.isNeighborOfOwnFaction}
                         onClick={() => handleClaimCity(selectedCity.id)}
-                        className="px-2 py-0.5 text-[10px] font-mono font-bold rounded border border-emerald-500/40 bg-emerald-950/70 text-emerald-200 hover:bg-emerald-900/80 transition-colors cursor-pointer"
-                        title={`宣称占领无主之城 ${selectedCity.name} 归入 ${bannerFaction.name}`}
+                        className={`px-2 py-0.5 text-[10px] font-mono font-bold rounded border transition-colors ${
+                          cityActionState.isNeighborOfOwnFaction
+                            ? 'border-emerald-500/40 bg-emerald-950/70 text-emerald-200 hover:bg-emerald-900/80 cursor-pointer'
+                            : 'border-slate-700/60 bg-slate-900/60 text-slate-500 opacity-45 grayscale cursor-not-allowed'
+                        }`}
+                        title={
+                          cityActionState.isNeighborOfOwnFaction
+                            ? `宣称占领无主之城 ${selectedCity.name} 归入 ${bannerFaction.name}`
+                            : `${selectedCity.name} 并非 ${bannerFaction.name} 邻近城池，暂不可占领`
+                        }
                       >
                         占领
                       </button>
@@ -4398,14 +4434,14 @@ export default function TacticalMap({
             <div>
               <div className="flex justify-between items-center border-b border-slate-900 pb-3 mb-4">
                 <div className="space-y-0.5">
-                  <span className="text-[11.5px] font-mono font-bold uppercase tracking-widest text-slate-350 flex items-center gap-1.5">
+                  <span className="text-[11.5px] font-mono font-bold uppercase tracking-widest text-slate-300 flex items-center gap-1.5">
                     🏯 {selectedCity.name}・内城军事布防舆图
                   </span>
                   <p className="text-[10px] text-slate-500 font-sans">
                     点击下方城防重地绘块，即可直连右侧行营发布政令和军务调遣。
                   </p>
                 </div>
-                <span className="text-[10.5px] font-serif px-2.5 py-0.5 bg-slate-900 border border-slate-800 text-amber-500 rounded font-black font-mono">
+                <span className="text-[10px] font-serif px-2.5 py-0.5 bg-slate-900 border border-slate-800 text-amber-500 rounded font-black font-mono">
                   内苑规制
                 </span>
               </div>
@@ -4427,13 +4463,13 @@ export default function TacticalMap({
                       type="button"
                       id={`btn-facility-tab-${item.id}`}
                       onClick={() => setSelectedFacility(item.id as any)}
-                      className={`flex flex-col items-center justify-center py-1 rounded-lg border transition-all cursor-pointer ${
+                      className={`flex flex-col items-center justify-center py-1.5 rounded-lg border transition-all cursor-pointer ${
                         isCur
-                          ? 'bg-emerald-950 text-emerald-400 border-emerald-800 shadow-md scale-102 font-bold'
-                          : 'bg-slate-900/30 text-slate-500 border-slate-900 hover:text-slate-350 hover:bg-slate-900'
+                          ? 'bg-emerald-950 text-emerald-400 border-emerald-800 shadow-md font-bold'
+                          : 'bg-slate-900/40 text-slate-400 border-slate-800 hover:text-slate-200 hover:bg-slate-900'
                       }`}
                     >
-                      <IconComp size={13} className={isCur ? 'animate-bounce' : ''} />
+                      <IconComp size={13} />
                       <span className="text-[9.5px] font-serif mt-0.5">{item.name}</span>
                     </button>
                   );
@@ -4712,7 +4748,7 @@ export default function TacticalMap({
                     </p>
                   </div>
                 </div>
-                <span className="text-[9.5px] font-mono text-slate-500 border border-slate-850 px-2 py-0.5 rounded-md bg-slate-950 shadow-inner select-none uppercase shrink-0">
+                <span className="text-[9.5px] font-mono text-slate-400 border border-slate-800 px-2 py-0.5 rounded-md bg-slate-950 shadow-inner select-none uppercase shrink-0">
                   {hoveredFacility || selectedFacility}
                 </span>
               </div>
@@ -4725,7 +4761,7 @@ export default function TacticalMap({
                 id="btn-interior-return"
                 type="button"
                 onClick={() => setMapTab('svg-map')}
-                className="flex-1 text-xs font-mono font-bold py-2.5 bg-slate-900 hover:bg-slate-850 hover:text-slate-200 text-slate-400 border border-slate-850 hover:border-slate-800 rounded-xl transition duration-300 flex items-center justify-center gap-1.5 cursor-pointer"
+                className="flex-1 text-xs font-mono font-bold py-2.5 bg-slate-900 hover:bg-slate-800 hover:text-slate-200 text-slate-300 border border-slate-800 rounded-xl transition duration-200 flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 <Compass size={12} /> ← 返回沙盘
               </button>
@@ -5017,66 +5053,6 @@ export default function TacticalMap({
 
               </div>
             </div>
-
-            {/* Garrison listing and live log stacked columns */}
-            <div className="space-y-5">
-              
-              {/* Local stationed general list */}
-              <div className="bg-slate-950 p-4 rounded-xl border border-slate-900 space-y-2.5">
-                <span className="text-[10px] font-mono font-bold tracking-widest text-slate-400 uppercase block">
-                  🚩 镇防驻扎群名校录
-                </span>
-                
-                <div className="bg-slate-900/30 p-2 rounded-lg border border-slate-900 flex justify-between items-center text-[10px] font-mono">
-                  <span className="text-slate-500">官署佐将员额:</span>
-                  <span className="text-slate-300 font-bold">{stationedOfficers.length} 员大将</span>
-                </div>
-
-                {stationedOfficers.length > 0 ? (
-                  <div className="space-y-1.5 max-h-[110px] overflow-y-auto pr-1 border border-slate-900 p-1 rounded">
-                    {stationedOfficers.map(o => (
-                      <button
-                        key={o.id}
-                        id={`btn-city-view-officer-spotlight-${o.id}`}
-                        type="button"
-                        onClick={() => onSelectOfficer?.(o)}
-                        className="w-full bg-slate-900 hover:bg-slate-850 border border-slate-850 hover:border-slate-700 p-1.5 rounded text-left cursor-pointer active:scale-95 flex justify-between items-center"
-                      >
-                        <div>
-                          <span className="font-serif font-black text-amber-500 block text-[12px]">{o.name}</span>
-                          <span className="text-[8.5px] font-mono text-slate-500 leading-none">五维总: {o.stats.leadership + o.stats.force + o.stats.intelligence + o.stats.politics + o.stats.charisma}</span>
-                        </div>
-                        <span className="text-[9px] font-serif font-bold px-1.5 py-0.5 bg-slate-950 border border-slate-850 rounded" style={{ color: selectedCityController.color }}>
-                          {selectedCityController.name}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[10px] text-slate-500 italic leading-normal">
-                    本郡空府。您可以移步“自立英杰”招致在野猛士校佐入驻。
-                  </p>
-                )}
-              </div>
-
-              {/* Simulated Live City Activity Logs */}
-              <div className="bg-slate-950 p-4 rounded-xl border border-slate-900 space-y-2">
-                <span className="text-[10px] font-mono font-bold tracking-widest text-teal-400 uppercase block">
-                  📜 治安军事与要务治安公告
-                </span>
-                
-                <div className="space-y-2 max-h-[110px] overflow-y-auto text-[9.5px] font-mono leading-relaxed pr-1 text-slate-400 border border-slate-900 p-1.5 rounded">
-                  {interiorLogs.map((log, idx) => (
-                    <div key={idx} className="border-l border-slate-800 pl-1.5 py-0.5">
-                      {log}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-            </div>
-
-
           </div>
 
           {/* Right Column: Garrison list and live local news log (Span 3) */}
@@ -5088,44 +5064,44 @@ export default function TacticalMap({
                 🚩 本郡镇防在职群雄
               </span>
               
-              <div className="bg-slate-900/40 p-3 rounded-xl border border-slate-900 flex justify-between items-center text-xs font-mono">
-                <span className="text-slate-500">在驻武将员数:</span>
-                <span className="text-slate-200 font-bold">{stationedOfficers.length}员将领</span>
+              <div className="bg-slate-900/40 p-3 rounded-xl border border-slate-800 flex justify-between items-center text-xs font-mono">
+                <span className="text-slate-400">在驻武将员数:</span>
+                <span className="text-slate-200 font-bold tabular-nums">{stationedOfficers.length} 员将领</span>
               </div>
 
               {stationedOfficers.length > 0 ? (
-                <div className="space-y-2 max-h-[170px] overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-[200px] overflow-y-auto pr-1">
                   {stationedOfficers.map(o => (
                     <button
                       key={o.id}
                       id={`btn-city-view-officer-spotlight-${o.id}`}
                       type="button"
                       onClick={() => onSelectOfficer?.(o)}
-                      className="w-full bg-slate-900 hover:bg-slate-850 border border-slate-850 hover:border-slate-700 p-2.5 rounded-xl transition duration-200 text-left cursor-pointer active:scale-95 flex justify-between items-center"
+                      className="w-full bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 p-2.5 rounded-xl transition duration-150 text-left cursor-pointer flex justify-between items-center"
                     >
                       <div>
                         <span className="font-serif font-black text-amber-500 block text-[13px]">{o.name}</span>
-                        <span className="text-[9px] font-mono text-slate-500 leading-none">五维总和: {o.stats.leadership + o.stats.force + o.stats.intelligence + o.stats.politics + o.stats.charisma}</span>
+                        <span className="text-[9px] font-mono text-slate-400 leading-none tabular-nums">五维总和: {o.stats.leadership + o.stats.force + o.stats.intelligence + o.stats.politics + o.stats.charisma}</span>
                       </div>
-                      <span className="text-[10px] font-serif font-bold px-2 py-0.5 bg-slate-950 border border-slate-800/80 rounded" style={{ color: selectedCityController.color }}>
+                      <span className="text-[10px] font-serif font-bold px-2 py-0.5 bg-slate-950 border border-slate-800 rounded" style={{ color: selectedCityController.color }}>
                         {selectedCityController.name}
                       </span>
                     </button>
                   ))}
                 </div>
               ) : (
-                <p className="text-xs text-slate-650 italic leading-relaxed">目前荒疏无常驻大将。您可以前往“自立武将招贤”大张旗鼓开辟门阀豪强入仕。</p>
+                <p className="text-xs text-slate-400 leading-relaxed">当前暂无常驻将领，可前往“武将”招募英杰或“创建武将”新增幕僚。</p>
               )}
             </div>
 
             {/* Simulated Live City Activity Logs */}
-            <div className="bg-slate-950 p-5 rounded-2xl border border-slate-950 space-y-3.5 flex flex-col justify-between h-[280px]">
+            <div className="bg-slate-950 p-5 rounded-2xl border border-slate-900 space-y-3.5 flex flex-col justify-between min-h-[260px]">
               <div>
                 <span className="text-xs font-mono font-bold tracking-widest text-teal-400 uppercase block">
-                  📜 郡县要务实时治安公告
+                  📜 郡县要务实时公告
                 </span>
                 
-                <div className="mt-3 space-y-2.5 max-h-[195px] overflow-y-auto text-[10.5px] font-mono leading-relaxed pr-1 text-slate-400">
+                <div className="mt-3 space-y-2.5 max-h-[195px] overflow-y-auto text-[10.5px] font-mono leading-relaxed pr-1 text-slate-300">
                   {interiorLogs.map((log, idx) => (
                     <div key={idx} className="border-l border-slate-800 pl-2 py-0.5">
                       {log}
@@ -5134,8 +5110,8 @@ export default function TacticalMap({
                 </div>
               </div>
               
-              <div className="text-[9.5px] text-slate-600 font-mono text-center">
-                ● 明公秉笔批示・实时百业更新
+              <div className="text-[9.5px] text-slate-500 font-mono text-center">
+                实时郡县政务动态
               </div>
             </div>
 

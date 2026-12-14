@@ -6,6 +6,8 @@ import AvatarRenderer from './AvatarRenderer';
 import { StatRadarSvg } from './ProtagonistProfile';
 import Button from './Button';
 import { Play, Volume2, VolumeX, Music, Users, Building2, UserPlus, Heart } from 'lucide-react';
+import { CITIES, getScenarioDefaultOwnership } from './TacticalMap';
+import { doesFactionControlAnyCity } from '../utils/cityPolitics';
 
 interface StartMenuProps {
   scenarios: CampaignScenario[];
@@ -25,7 +27,6 @@ interface StartMenuProps {
 }
 
 export default function StartMenu({ scenarios, selectedScenario, onSelectScenario, onEnterApp, soundEnabled, onToggleSound, bgmEnabled = true, onToggleBgm, multiplayerEnabled = false, onMultiplayerChange, playerFactions, onPlayerFactionsChange, protagonistId, onProtagonistChange }: StartMenuProps) {
-  const [showCredits, setShowCredits] = useState(false);
   const [localMultiplayer, setLocalMultiplayer] = useState(multiplayerEnabled);
   const isMultiplayer = onMultiplayerChange ? multiplayerEnabled : localMultiplayer;
   const setMultiplayer = (enabled: boolean) => {
@@ -71,6 +72,15 @@ export default function StartMenu({ scenarios, selectedScenario, onSelectScenari
     }
   }, [selectedScenario]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const chosenProtagonist = candidateOfficers.find(o => o.id === effectiveProtagonistId);
+  const starterFactionId = chosenProtagonist?.factionId ?? selectedPlayerFactions[0] ?? 'ronin';
+  const scenarioOwnership = getScenarioDefaultOwnership(selectedScenario.id);
+  const hasStarterCity = doesFactionControlAnyCity({
+    cityOwnership: scenarioOwnership,
+    cities: CITIES,
+    playerFactionId: starterFactionId,
+  });
+
   return <div className="game-start">
     <header className="game-header">
       <div className="game-header-actions">
@@ -104,9 +114,12 @@ export default function StartMenu({ scenarios, selectedScenario, onSelectScenari
       <div className="start-title"><span className="trade-muted">战役</span><h2>选择剧本</h2></div>
       <div className="start-scenarios">{scenarios.map(scenario => <Button id={`start-sc-${scenario.id}`} key={scenario.id} className="start-scenario" aria-pressed={scenario.id === selectedScenario.id} onClick={() => onSelectScenario(scenario)}><span className="start-year">{scenario.year}</span><strong>{scenario.title.split('：').pop()}</strong><span className="trade-muted">{scenario.difficulty === 'Easy' ? '简单' : scenario.difficulty === 'Medium' ? '普通' : '困难'}</span></Button>)}</div>
       <div className="start-selected">
-        <h3 title={`${selectedScenario.description} · ${selectedScenario.victoryCondition}`}>
-          {selectedScenario.title}
-        </h3>
+        <h3>{selectedScenario.title}</h3>
+        <p className="start-scenario-desc">{selectedScenario.description}</p>
+        <p className="start-scenario-victory" data-testid="start-scenario-victory">
+          <span className="trade-muted">胜利条件 · </span>
+          <span>{selectedScenario.victoryCondition}</span>
+        </p>
         <label className="start-protagonist" style={{ display: 'block', marginTop: '0.75rem' }}>
           <span className="trade-muted" style={{ display: 'block', marginBottom: '0.25rem' }}>主角武将</span>
           <select
@@ -119,7 +132,7 @@ export default function StartMenu({ scenarios, selectedScenario, onSelectScenari
           </select>
         </label>
         {(() => {
-          const chosen = candidateOfficers.find(o => o.id === effectiveProtagonistId);
+          const chosen = chosenProtagonist;
           if (!chosen) return null;
           const chosenFaction = FACTIONS.find(f => f.id === chosen.factionId);
           const accent = chosenFaction?.color || '#f59e0b';
@@ -178,6 +191,7 @@ export default function StartMenu({ scenarios, selectedScenario, onSelectScenari
                     <input
                       type="checkbox"
                       data-testid={`player-faction-${fid}`}
+                      checked={selectedPlayerFactions.includes(fid)}
                       onChange={(e) => {
                         const next = e.target.checked
                           ? [...selectedPlayerFactions, fid]
@@ -196,7 +210,16 @@ export default function StartMenu({ scenarios, selectedScenario, onSelectScenari
       <Button id="start-menu-map" className="start-play" onClick={() => onEnterApp('map')}><Play size={18} />{isMultiplayer ? '开始多人战役' : '开始战役'}</Button>
       <nav className="start-secondary" aria-label="其他游戏模式">
         <Button id="start-menu-roster" onClick={() => onEnterApp('roster')}><Users size={16} />武将</Button>
-        <Button id="start-menu-affairs" onClick={() => onEnterApp('affairs')}><Building2 size={16} />内政</Button>
+        <Button
+          id="start-menu-affairs"
+          disabled={!hasStarterCity}
+          title={hasStarterCity ? '进入内政经略' : '当前剧本开局尚未掌控城池，请先于沙盘开拓城邑'}
+          onClick={() => {
+            if (hasStarterCity) onEnterApp('affairs');
+          }}
+        >
+          <Building2 size={16} />内政
+        </Button>
         <Button id="start-menu-bonds" onClick={() => onEnterApp('bonds')}><Heart size={16} />关系</Button>
         <Button id="start-menu-creator" onClick={() => onEnterApp('creator')}><UserPlus size={16} />创建武将</Button>
         <Button id="start-menu-multiplayer" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }} onClick={() => { setMultiplayer(true); onEnterApp('map'); }}>多人联机</Button>

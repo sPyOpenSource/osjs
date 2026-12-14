@@ -684,7 +684,7 @@ describe('TacticalMap Expedition Origin & Nearby Target City Filters', () => {
     assert.ok(!enemyHtml.includes('id="btn-city-claim"'), 'did not expect #btn-city-claim on enemy city');
     assert.ok(!enemyHtml.includes('id="btn-city-dissolve-faction"'), 'did not expect dissolve button for non-leader');
 
-    // 2. Unowned city (Chengdu -> ronin in 208 AD) with non-leader protagonist: offers Claim only
+    // 2. Neighbor unowned city (Chengdu -> ronin in 208 AD, adjacent to Shu Jingzhou): offers enabled Claim
     const unownedHtml = renderToStaticMarkup(
       <TacticalMap
         selectedScenario={chibiScenario}
@@ -696,8 +696,27 @@ describe('TacticalMap Expedition Origin & Nearby Target City Filters', () => {
         requestedMapTab={{ tab: 'svg-map', nonce: 1 }}
       />,
     );
-    assert.ok(unownedHtml.includes('id="btn-city-claim"'), 'expected #btn-city-claim button');
+    const neighborClaimBtn = buttonTag(unownedHtml, 'btn-city-claim');
+    assert.ok(neighborClaimBtn, 'expected #btn-city-claim button');
+    assert.ok(!neighborClaimBtn.includes('disabled'), 'expected #btn-city-claim enabled on neighboring unowned city');
     assert.ok(!unownedHtml.includes('id="btn-city-coup"'), 'did not expect #btn-city-coup on unowned city');
+
+    // 2b. Distant non-neighbor unowned city (Shule -> ronin in 208 AD, far from Shu Jingzhou): grayed out & disabled
+    const distantUnownedHtml = renderToStaticMarkup(
+      <TacticalMap
+        selectedScenario={chibiScenario}
+        officers={officers}
+        playerFactionId="shu"
+        protagonistId="guanyu"
+        currentCityId="疏勒"
+        soundEnabled={false}
+        requestedMapTab={{ tab: 'svg-map', nonce: 1 }}
+      />,
+    );
+    const distantClaimBtn = buttonTag(distantUnownedHtml, 'btn-city-claim');
+    assert.ok(distantClaimBtn.includes('disabled'), 'expected #btn-city-claim disabled on distant non-neighbor city');
+    assert.ok(distantClaimBtn.includes('grayscale'), 'expected #btn-city-claim grayed out on distant non-neighbor city');
+    assert.ok(distantClaimBtn.includes('并非 蜀汉 邻近城池'), 'expected tooltip explaining non-neighbor restriction');
 
     // 3. Own city (Jingzhou -> shu) with leader protagonist (liubei): offers Dissolve Faction
     const leaderOwnHtml = renderToStaticMarkup(
@@ -1126,6 +1145,30 @@ describe('ProtagonistProfile & StartMenu Self Information', () => {
     );
     assert.ok(html.includes('五维属性雷达图'), 'expected mini radar chart in StartMenu preview');
     assert.ok(html.includes('start-protagonist-traits'), 'expected traits summary in StartMenu preview');
+    assert.ok(html.includes(SCENARIOS[1].description), 'expected scenario description rendered visibly');
+    assert.ok(html.includes('data-testid="start-scenario-victory"'), 'expected victory condition rendered visibly');
+    assert.ok(
+      html.includes('data-testid="player-faction-shu" checked=""') ||
+        html.includes('checked="" data-testid="player-faction-shu"') ||
+        /data-testid="player-faction-shu"[^>]*checked/.test(html),
+      'expected featured faction checkbox checked by default',
+    );
+    // In Chibi (SCENARIOS[1]), Shu owns Jingzhou so #start-menu-affairs is enabled
+    assert.ok(!buttonTag(html, 'start-menu-affairs').includes('disabled'), 'expected #start-menu-affairs enabled when starter faction owns a city');
+
+    // In Coalition (SCENARIOS[0]), Shu owns no city yet so #start-menu-affairs is disabled
+    const coalitionHtml = renderToStaticMarkup(
+      <StartMenu
+        scenarios={SCENARIOS}
+        selectedScenario={SCENARIOS[0]}
+        onSelectScenario={noop}
+        onEnterApp={noop}
+        soundEnabled={false}
+        onToggleSound={noop}
+        protagonistId="liubei"
+      />,
+    );
+    assert.ok(buttonTag(coalitionHtml, 'start-menu-affairs').includes('disabled'), 'expected #start-menu-affairs disabled when starter faction controls zero cities');
   });
 });
 

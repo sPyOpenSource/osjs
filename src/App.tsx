@@ -12,7 +12,7 @@ import {
 } from './utils/party';
 import { pairKey } from './utils/geopolitics';
 import { completeObjective, isQuestComplete, markQuestCompleted } from './utils/quest';
-import { CoupChallenge, CoupResolution, doesFactionControlCity } from './utils/cityPolitics';
+import { CoupChallenge, CoupResolution, doesFactionControlCity, resolveStarterCityName } from './utils/cityPolitics';
 import OfficerCard from './components/OfficerCard';
 import AvatarRenderer from './components/AvatarRenderer';
 import TacticalMap, { CITIES, getScenarioDefaultOwnership } from './components/TacticalMap';
@@ -216,6 +216,8 @@ export default function App() {
 
   useEffect(() => {
     const startMonth = selectedScenario.id === 'chibi' ? 5 : 1;
+    const scenarioOwnership = getScenarioDefaultOwnership(selectedScenario.id);
+    setCityOwnership(scenarioOwnership);
     setGameYear(selectedScenario.year);
     setGameMonth(startMonth);
     setGameXun(1);
@@ -223,11 +225,20 @@ export default function App() {
     lastWeatherTickRef.current = `${selectedScenario.year}:${startMonth}:1`;
     setPlayerFactions(selectedScenario.featuredFactions);
     const candidates = getCandidateOfficers(FAMOUS_OFFICERS, selectedScenario.featuredFactions, selectedScenario.featuredFactions);
-    const next = candidates.find(candidate => candidate.id === protagonistId)?.id ?? candidates[0]?.id;
-    if (next !== protagonistId) setProtagonistId(next);
+    const nextId = candidates.find(candidate => candidate.id === protagonistId)?.id ?? candidates[0]?.id ?? FAMOUS_OFFICERS[0].id;
+    if (nextId !== protagonistId) setProtagonistId(nextId);
+    const nextOfficer = FAMOUS_OFFICERS.find(o => o.id === nextId);
+    setCurrentCityId(
+      resolveStarterCityName({
+        cities: CITIES,
+        cityOwnership: scenarioOwnership,
+        playerFactionId: nextOfficer?.factionId ?? selectedScenario.featuredFactions[0],
+        preferredCityName: nextOfficer?.homeCity || (nextOfficer ? resolveOfficerCityName(nextOfficer) : undefined),
+      }),
+    );
     setActiveCoupChallenge(null);
     setLatestCoupResolution(null);
-  }, [selectedScenario, protagonistId]);
+  }, [selectedScenario]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Periodically update weather based on the current season as the game loop advances
   useEffect(() => {
@@ -536,11 +547,21 @@ export default function App() {
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'global' | 'threekingdoms' | 'custom'>('all');
   const [currentCityId, setCurrentCityId] = useState<string>(() => {
     const starter = FAMOUS_OFFICERS.find(o => o.id === defaultProtagonistId) ?? FAMOUS_OFFICERS[0];
-    return starter?.homeCity || resolveOfficerCityName(starter) || '成都';
+    return resolveStarterCityName({
+      cities: CITIES,
+      cityOwnership: getScenarioDefaultOwnership(SCENARIOS[0].id),
+      playerFactionId: starter?.factionId ?? SCENARIOS[0].featuredFactions[0],
+      preferredCityName: starter?.homeCity || resolveOfficerCityName(starter),
+    });
   });
   const [selectedOfficerId, setSelectedOfficerId] = useState<string>(() => {
     const starter = FAMOUS_OFFICERS.find(o => o.id === defaultProtagonistId) ?? FAMOUS_OFFICERS[0];
-    const starterCity = starter?.homeCity || resolveOfficerCityName(starter) || '成都';
+    const starterCity = resolveStarterCityName({
+      cities: CITIES,
+      cityOwnership: getScenarioDefaultOwnership(SCENARIOS[0].id),
+      playerFactionId: starter?.factionId ?? SCENARIOS[0].featuredFactions[0],
+      preferredCityName: starter?.homeCity || resolveOfficerCityName(starter),
+    });
     return pickNonSelfOfficer(FAMOUS_OFFICERS, defaultProtagonistId, undefined, starterCity)?.id ?? '';
   });
 
@@ -666,6 +687,7 @@ export default function App() {
   // Traits & Skills Selectors
   const [selectedTraits, setSelectedTraits] = useState<string[]>([AVAILABLE_TRAITS[0]]);
   const [selectedSkills, setSelectedSkills] = useState<string[]>([AVAILABLE_SKILLS[0], AVAILABLE_SKILLS[1]]);
+  const [creatorNotice, setCreatorNotice] = useState<string | null>(null);
 
   // Relationships tab creation helper
   const [relFrom, setRelFrom] = useState('');
@@ -1077,9 +1099,10 @@ export default function App() {
   const handleCreateOfficer = (e: React.FormEvent) => {
     e.preventDefault();
     if (!customName.trim()) {
-      alert('请输入起立武将名字！');
+      setCreatorNotice('请输入起立武将名字！');
       return;
     }
+    setCreatorNotice(null);
 
     const newOfficer: Officer = {
       id: `custom-${createdCount}-${Date.now()}`,
@@ -1153,7 +1176,7 @@ export default function App() {
   const handleCreateRelationship = (e: React.FormEvent) => {
     e.preventDefault();
     if (!relFrom || !relTo || relFrom === relTo) {
-      alert('Select two unique officers to link!');
+      setCombatOutcome('请选择两位不同的武将建立关系。');
       return;
     }
 
@@ -1164,7 +1187,7 @@ export default function App() {
     );
 
     if (exists) {
-      alert('这两位名将之间已经存在现成的战术连带或情感羁绊网络！');
+      setCombatOutcome('这两位名将之间已经存在现成的战术连带或情感羁绊网络！');
       return;
     }
 
@@ -1249,12 +1272,14 @@ export default function App() {
   // Helper toggle traits
   const toggleTrait = (trait: string) => {
     if (selectedTraits.includes(trait)) {
+      setCreatorNotice(null);
       setSelectedTraits(prev => prev.filter(t => t !== trait));
     } else {
       if (selectedTraits.length >= 3) {
-        alert('一个武将最多只能掌握3个特质个性。');
+        setCreatorNotice('一个武将最多只能掌握 3 个特质个性，请先取消一项后再选。');
         return;
       }
+      setCreatorNotice(null);
       setSelectedTraits(prev => [...prev, trait]);
     }
   };
@@ -1262,12 +1287,14 @@ export default function App() {
   // Helper toggle skills
   const toggleSkill = (skill: string) => {
     if (selectedSkills.includes(skill)) {
+      setCreatorNotice(null);
       setSelectedSkills(prev => prev.filter(s => s !== skill));
     } else {
       if (selectedSkills.length >= 4) {
-        alert('一个武将最多只能掌握4个战技技能。');
+        setCreatorNotice('一个武将最多只能掌握 4 个战技技能，请先取消一项后再选。');
         return;
       }
+      setCreatorNotice(null);
       setSelectedSkills(prev => [...prev, skill]);
     }
   };
@@ -1356,7 +1383,20 @@ export default function App() {
         playerFactions={playerFactions}
         onPlayerFactionsChange={setPlayerFactions}
         protagonistId={protagonistId}
-        onProtagonistChange={setProtagonistId}
+        onProtagonistChange={(nextId) => {
+          setProtagonistId(nextId);
+          const nextOfficer = officers.find(o => o.id === nextId) ?? FAMOUS_OFFICERS.find(o => o.id === nextId);
+          if (nextOfficer) {
+            setCurrentCityId(
+              resolveStarterCityName({
+                cities: CITIES,
+                cityOwnership: getScenarioDefaultOwnership(selectedScenario.id),
+                playerFactionId: nextOfficer.factionId,
+                preferredCityName: nextOfficer.homeCity || resolveOfficerCityName(nextOfficer),
+              }),
+            );
+          }
+        }}
       />
     );
   }
@@ -1378,6 +1418,24 @@ export default function App() {
                 title={selectedScenario.title}
               >
                 主公 {officers.find(o => o.id === protagonistId)?.name ?? selectedOfficer.name}
+              </button>
+              <span aria-hidden="true">·</span>
+              <span>{FACTIONS.find(f => f.id === activePlayerFactionId)?.name ?? '在野'}</span>
+              <span aria-hidden="true">·</span>
+              <button
+                id="btn-header-current-city"
+                type="button"
+                onClick={() => {
+                  setActiveTab('map');
+                  setRequestedMapTab(prev => ({
+                    tab: 'city-view',
+                    nonce: (prev?.nonce ?? 0) + 1,
+                  }));
+                }}
+                className="underline decoration-amber-500/40 hover:text-amber-300 cursor-pointer transition-colors"
+                title={controlsCurrentCity ? `前往查看 ${currentCityId} 城池` : `${currentCityId}（非本方掌控）`}
+              >
+                {currentCityId}
               </button>
               <span aria-hidden="true">·</span>
               <span>库银 {playerGold.toLocaleString()}</span>
@@ -1543,6 +1601,17 @@ export default function App() {
                   onSelectProtagonist={(id) => {
                     setProtagonistId(id);
                     setSelectedOfficerId(id);
+                    const nextOfficer = officers.find(o => o.id === id);
+                    if (nextOfficer) {
+                      setCurrentCityId(
+                        resolveStarterCityName({
+                          cities: CITIES,
+                          cityOwnership,
+                          playerFactionId: nextOfficer.factionId,
+                          preferredCityName: nextOfficer.homeCity || resolveOfficerCityName(nextOfficer),
+                        }),
+                      );
+                    }
                   }}
                   onFocusAdvisor={(off) => {
                     setSelectedOfficerId(off.id);
@@ -1723,7 +1792,10 @@ export default function App() {
                         type="text"
                         placeholder="例如：马超"
                         value={customName}
-                        onChange={(e) => setCustomName(e.target.value)}
+                        onChange={(e) => {
+                          setCustomName(e.target.value);
+                          if (creatorNotice) setCreatorNotice(null);
+                        }}
                         required
                         className="w-full bg-slate-950 border border-slate-800 text-slate-100 rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:border-slate-700"
                       />
@@ -1936,6 +2008,24 @@ export default function App() {
                   </div>
                 </div>
               </div>
+
+              {creatorNotice && (
+                <div
+                  id="creator-inline-notice"
+                  role="alert"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-950/40 px-4 py-2.5 text-xs text-rose-200"
+                >
+                  <span>{creatorNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setCreatorNotice(null)}
+                    className="text-rose-300 hover:text-white cursor-pointer"
+                    aria-label="关闭提示"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
 
               {/* Submit Button */}
               <button

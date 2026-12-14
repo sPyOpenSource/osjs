@@ -5,13 +5,16 @@ import {
   applyClaimCity,
   applyCoupCity,
   applyDissolveFaction,
+  doesFactionControlAnyCity,
   doesFactionControlCity,
   evaluateWarSiegeOutcome,
   getCityControllerActionState,
+  isCityNeighborOfFaction,
   isOfficerFactionLeader,
   isPlayerFactionInBattle,
   planAiCounterAttack,
   resolveCoupOutcome,
+  resolveStarterCityName,
   resolveWarBattleOwnership,
   selectCoupDuelists,
   shouldTriggerAiCounterAttack,
@@ -485,4 +488,104 @@ test('doesFactionControlCity checks control of the current city rather than over
     }),
     false,
   );
+});
+
+test('resolveStarterCityName picks owned home city or first faction-owned city across scenarios', () => {
+  const cities = [
+    { id: 'luoyang', name: '洛阳' },
+    { id: 'jingzhou', name: '荆州' },
+    { id: 'chengdu', name: '成都' },
+    { id: 'rome', name: '罗马' },
+  ];
+  const chibiOwnership = { luoyang: 'wei', jingzhou: 'shu', chengdu: 'ronin', rome: 'rome' };
+
+  assert.equal(
+    doesFactionControlAnyCity({ cityOwnership: chibiOwnership, cities, playerFactionId: 'shu' }),
+    true,
+  );
+  assert.equal(
+    doesFactionControlAnyCity({ cityOwnership: chibiOwnership, cities, playerFactionId: 'wu' }),
+    false,
+  );
+
+  // In Chibi 208, Shu holds 荆州 (not Liu Bei's Chengdu homeCity) -> picks 荆州
+  assert.equal(
+    resolveStarterCityName({
+      cities,
+      cityOwnership: chibiOwnership,
+      playerFactionId: 'shu',
+      preferredCityName: '成都',
+    }),
+    '荆州',
+  );
+
+  // If protagonist faction owns preferred homeCity -> keeps homeCity
+  assert.equal(
+    resolveStarterCityName({
+      cities,
+      cityOwnership: chibiOwnership,
+      playerFactionId: 'rome',
+      preferredCityName: '罗马',
+    }),
+    '罗马',
+  );
+
+  // If faction controls no cities yet -> preserves preferred home city fallback
+  assert.equal(
+    resolveStarterCityName({
+      cities,
+      cityOwnership: { chengdu: 'ronin' },
+      playerFactionId: 'shu',
+      preferredCityName: '成都',
+    }),
+    '成都',
+  );
+});
+
+test('isCityNeighborOfFaction and getCityControllerActionState gate claim eligibility by faction neighbors', () => {
+  const geoCities = [
+    { id: 'jingzhou', x: 73, y: 56 },
+    { id: 'chengdu', x: 64, y: 60 },
+    { id: 'hanzhong', x: 66, y: 51 },
+    { id: 'xuchang', x: 74, y: 47 },
+    { id: 'dunhuang', x: 60, y: 40 },
+  ];
+  const ownership = {
+    jingzhou: 'shu',
+    chengdu: 'ronin',
+    hanzhong: 'wei',
+    xuchang: 'wei',
+    dunhuang: 'ronin',
+  };
+
+  assert.equal(
+    isCityNeighborOfFaction({
+      cityId: 'chengdu',
+      cityOwnership: ownership,
+      cities: geoCities,
+      factionId: 'shu',
+    }),
+    true,
+  );
+  assert.equal(
+    isCityNeighborOfFaction({
+      cityId: 'dunhuang',
+      cityOwnership: ownership,
+      cities: geoCities,
+      factionId: 'shu',
+    }),
+    false,
+  );
+
+  const distantState = getCityControllerActionState({
+    cityId: 'dunhuang',
+    cityOwnership: ownership,
+    cities: geoCities,
+    factions: FACTIONS,
+    officers: FAMOUS_OFFICERS,
+    protagonistId: 'guanyu',
+    playerFactionId: 'shu',
+  });
+  assert.equal(distantState.canClaim, true);
+  assert.equal(distantState.isNeighborOfOwnFaction, false);
 });

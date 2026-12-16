@@ -25,6 +25,7 @@ import {
   triggerWarRefugeeWave,
 } from '../utils/migrations';
 import { executeTrade } from '../utils/trade';
+import { getTheaterZoomViewport } from '../utils/mapZoom';
 import {
   calculateWarGoldCost,
   clampAttackingTroops,
@@ -779,10 +780,20 @@ export default function TacticalMap({
   // Double-click zoom for the tactical map canvas
   const [mapZoom, setMapZoom] = useState(1);
   const [zoomOrigin, setZoomOrigin] = useState({ x: 50, y: 50 });
+  const resetMapZoom = () => {
+    setMapZoom(1);
+    setZoomOrigin({ x: 50, y: 50 });
+    setSelectedTheater('all');
+  };
+  const handleTheaterChange = (nextTheater: AsiaTheater) => {
+    setSelectedTheater(nextTheater);
+    const viewport = getTheaterZoomViewport(nextTheater, CITIES);
+    setMapZoom(viewport.scale);
+    setZoomOrigin(viewport.origin);
+  };
   const handleMapZoomDblClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (mapZoom > 1) {
-      setMapZoom(1);
-      setZoomOrigin({ x: 50, y: 50 });
+      resetMapZoom();
       return;
     }
     const rect = e.currentTarget.getBoundingClientRect();
@@ -2820,8 +2831,7 @@ export default function TacticalMap({
     setIsExpeditionRunning(false);
     setExpeditionBattleVisual(null);
     clearRivalAnimation();
-    setMapZoom(1);
-    setZoomOrigin({ x: 50, y: 50 });
+    resetMapZoom();
     setWorldState(createWorldState(FACTIONS));
     setMigrationState(createInitialMigrationState());
     setDissolvedFactionIds([]);
@@ -3076,7 +3086,7 @@ export default function TacticalMap({
           
           <div className="space-y-2">
             <div className="map-filter-bar">
-              <label>战区<select aria-label="战区" value={selectedTheater} onChange={event => setSelectedTheater(event.target.value as AsiaTheater)}>{ASIA_THEATERS.map(th => <option key={th.id} value={th.id}>{th.name} · {th.id === 'all' ? CITIES.length : CITIES.filter(city => city.theater === th.id).length}</option>)}</select></label>
+              <label>战区<select aria-label="战区" value={selectedTheater} onChange={event => handleTheaterChange(event.target.value as AsiaTheater)}>{ASIA_THEATERS.map(th => <option key={th.id} value={th.id}>{th.name} · {th.id === 'all' ? CITIES.length : CITIES.filter(city => city.theater === th.id).length}</option>)}</select></label>
               <details className="game-disclosure game-disclosure-popover"><summary>地图设置</summary><div className="game-settings-body">
                 <label className="game-check"><input id="toggle-faction-legend" type="checkbox" checked={showFactionLegend} onChange={event => { const next = event.target.checked; setShowFactionLegend(next); if (!next) setSelectedFactionFilter('all'); }} />势力图例</label>
                 <label className="game-check"><input id="toggle-190-border" type="checkbox" checked={show190Border} onChange={event => setShow190Border(event.target.checked)} />汉境国界</label>
@@ -4197,7 +4207,7 @@ export default function TacticalMap({
               {/* Zoom Reset Control */}
               {mapZoom > 1 && (
                 <button
-                  onClick={() => { setMapZoom(1); setZoomOrigin({ x: 50, y: 50 }); }}
+                  onClick={resetMapZoom}
                   className="absolute top-2.5 right-2.5 z-30 px-2.5 py-1 bg-slate-950/85 backdrop-blur-sm border border-amber-500/40 text-amber-400 text-[10px] font-mono font-bold rounded-lg hover:bg-slate-900 hover:border-amber-400 transition-colors cursor-pointer"
                 >
                   复位 ({mapZoom}×) ✕

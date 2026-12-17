@@ -4221,7 +4221,11 @@ export default function TacticalMap({
             
             {/* Selected City Command Board */}
             <div className="bg-slate-950 border border-slate-900 rounded-2xl p-5 space-y-4">
-              <div className="flex justify-between items-start border-b border-slate-900 pb-3">
+              <div
+                key={selectedCity.id}
+                id="city-command-header"
+                className="city-header-interactive group flex justify-between items-start border border-transparent border-b-slate-900 rounded-xl px-2.5 -mx-2.5 pt-2 -mt-2 pb-3"
+              >
                 <div>
                   <div className="flex items-center gap-1.5 text-[10px] text-slate-400 flex-wrap">
                     <span className="font-bold" style={{ color: selectedCityController.color }}>
@@ -4243,13 +4247,15 @@ export default function TacticalMap({
                   </div>
                   <h3
                     title={selectedCity.description}
-                    className="text-xl font-serif font-black text-slate-100 mt-1 flex items-center gap-2"
+                    className="text-xl font-serif font-black text-slate-100 mt-1 flex items-center gap-2 transition-colors duration-200 group-hover:text-amber-200"
                   >
-                    <CityTypeIcon
-                      cityType={selectedCity.cityType}
-                      size={18}
-                      style={{ color: CITY_TYPE_META[selectedCity.cityType].accentColor }}
-                    />
+                    <span className="inline-flex transition-transform duration-200 group-hover:scale-110">
+                      <CityTypeIcon
+                        cityType={selectedCity.cityType}
+                        size={18}
+                        style={{ color: CITY_TYPE_META[selectedCity.cityType].accentColor }}
+                      />
+                    </span>
                     {selectedCity.name}
                   </h3>
                 </div>

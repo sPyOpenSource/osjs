@@ -680,6 +680,8 @@ describe('TacticalMap Expedition Origin & Nearby Target City Filters', () => {
         requestedMapTab={{ tab: 'svg-map', nonce: 1 }}
       />,
     );
+    assert.ok(enemyHtml.includes('id="city-command-header"'), 'expected #city-command-header element');
+    assert.ok(enemyHtml.includes('city-header-interactive'), 'expected smooth fade-in and hover pulse transition class on city header');
     assert.ok(enemyHtml.includes('id="btn-city-coup"'), 'expected #btn-city-coup button');
     assert.ok(!enemyHtml.includes('id="btn-city-claim"'), 'did not expect #btn-city-claim on enemy city');
     assert.ok(!enemyHtml.includes('id="btn-city-dissolve-faction"'), 'did not expect dissolve button for non-leader');

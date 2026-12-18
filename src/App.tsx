@@ -114,7 +114,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<'roster' | 'creator' | 'bonds' | 'map' | 'duel' | 'affairs' | 'diplomacy' | 'viewer3d'>('roster');
   const [advisorOpen, setAdvisorOpen] = useState(true);
   const [playerGold, setPlayerGold] = useState<number>(1500);
-  const [cityTroops] = useState<Record<string, number>>(() => createCityTroopLedger(CITIES));
+  const [cityTroops, setCityTroops] = useState<Record<string, number>>(() => createCityTroopLedger(CITIES));
   const [cityOwnership, setCityOwnership] = useState<Record<string, string>>(() =>
     getScenarioDefaultOwnership(SCENARIOS[0].id),
   );
@@ -2120,6 +2120,7 @@ export default function App() {
                   playerGold={playerGold}
                   onGoldChange={setPlayerGold}
                   cityTroops={cityTroops}
+                  onCityTroopsChange={setCityTroops}
                   diplomacyState={diplomacyState}
                   onExecuteDiplomacyMission={handleExecuteDiplomacyMission}
                   onCancelDiplomaticPact={handleCancelDiplomaticPact}

@@ -747,6 +747,8 @@ export default function WarMode({
   const arenaRef = useRef<HTMLDivElement>(null);
   const soundEnabledRef = useRef<boolean>(soundEnabled);
   soundEnabledRef.current = soundEnabled;
+  const autoDeployRef = useRef<boolean>(autoDeploy);
+  autoDeployRef.current = autoDeploy;
 
   const [battlePhase, setBattlePhase] = useState<'fighting' | 'victory' | 'defeat'>(initialPhase);
   const [selectedCard, setSelectedCard] = useState<CardType>('giant');
@@ -1466,6 +1468,36 @@ export default function WarMode({
         }
         spawnFloatingBadge(54, 46, '🔥 敌军反击伏兵!', 'boom');
         addLog(`🔥 【AI 反击】[${defenderFaction.name}] 派出东门伏兵从侧翼反扑我军！`);
+      }
+
+      // Tactical AI support: cast Rage/Heal spells and activate Hero Ability when autoDeploy is active
+      if (autoDeployRef.current && sim.troops.length > 0 && sim.tickCount % 15 === 0) {
+        if (
+          sim.deckCounts.rage_spell > 0 &&
+          !sim.spells.some(s => s.kind === 'rage_spell') &&
+          sim.troops.some(t => t.x >= 28)
+        ) {
+          const vanguard = [...sim.troops].sort((a, b) => b.x - a.x).slice(0, 4);
+          const avgX = vanguard.reduce((sum, u) => sum + u.x, 0) / vanguard.length;
+          const avgY = vanguard.reduce((sum, u) => sum + u.y, 0) / vanguard.length;
+          spawnTroopOrSpellAt('rage_spell', avgX, avgY);
+        }
+
+        if (sim.deckCounts.heal_spell > 0 && !sim.spells.some(s => s.kind === 'heal_spell')) {
+          const injured = sim.troops.filter(t => t.hp > 0 && t.hp / t.maxHp < 0.72);
+          if (injured.length >= 2 || injured.some(t => t.kind === 'giant' || t.kind === 'hero')) {
+            const avgX = injured.reduce((sum, u) => sum + u.x, 0) / injured.length;
+            const avgY = injured.reduce((sum, u) => sum + u.y, 0) / injured.length;
+            spawnTroopOrSpellAt('heal_spell', avgX, avgY);
+          }
+        }
+
+        if (sim.heroDeployed && !sim.heroAbilityUsed) {
+          const hero = sim.troops.find(t => t.kind === 'hero' && t.hp > 0);
+          if (hero && (hero.hp / hero.maxHp < 0.75 || hero.x >= 46)) {
+            triggerHeroAbility();
+          }
+        }
       }
 
       const siegeResult = evaluateWarSiegeOutcome({

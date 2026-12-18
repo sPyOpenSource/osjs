@@ -27,6 +27,13 @@ import {
 import { executeTrade } from '../utils/trade';
 import { getTheaterZoomViewport } from '../utils/mapZoom';
 import {
+  computeRecommendedExpeditionTroops,
+  planAiTurn,
+  resolveAiVsAiBattle,
+  selectAiCommander,
+  selectNextAiFaction,
+} from '../utils/aiPlayers';
+import {
   calculateWarGoldCost,
   clampAttackingTroops,
   createCityTroopLedger,
@@ -672,6 +679,7 @@ interface TacticalMapProps {
   playerGold?: number;
   onGoldChange?: React.Dispatch<React.SetStateAction<number>>;
   cityTroops?: Record<string, number>;
+  onCityTroopsChange?: React.Dispatch<React.SetStateAction<Record<string, number>>>;
   diplomacyState?: DiplomacyState;
   seasonId?: SeasonId;
   weatherId?: WeatherId;
@@ -727,6 +735,7 @@ export default function TacticalMap({
   playerGold: controlledPlayerGold,
   onGoldChange,
   cityTroops: controlledCityTroops,
+  onCityTroopsChange,
   diplomacyState,
   seasonId: controlledSeasonId,
   weatherId: controlledWeatherId,
@@ -839,8 +848,9 @@ export default function TacticalMap({
     reasonLabel: string;
   } | null>(null);
 
-  const [fallbackCityTroops] = useState<Record<string, number>>(() => createCityTroopLedger(CITIES));
+  const [fallbackCityTroops, setFallbackCityTroops] = useState<Record<string, number>>(() => createCityTroopLedger(CITIES));
   const cityTroops = controlledCityTroops ?? fallbackCityTroops;
+  const setCityTroops = onCityTroopsChange ?? setFallbackCityTroops;
 
   // City View / Interior Facility states
   const [selectedFacility, setSelectedFacility] = useState<'palace' | 'market' | 'tavern' | 'barracks' | 'gate'>('palace');
@@ -1420,6 +1430,8 @@ export default function TacticalMap({
     setAutoStatus(`AI 接管【${fName}】，正在筹划第一次出征…`);
   };
 
+  const [autoPlannedTroops, setAutoPlannedTroops] = useState<number | null>(null);
+
   // Plan the next move whenever idle
   useEffect(() => {
     if (!autoPlay || autoPending) return;
@@ -1438,28 +1450,57 @@ export default function TacticalMap({
         setAutoStatus('👑 天下一统！AI 托管结束。');
         return;
       }
-      // Pick closest (owned -> enemy) pair; neutral cities are favoured as easier targets
-      let best: { o: City; t: City; score: number } | null = null;
-      for (const o of owned) {
-        for (const t of enemies) {
-          const d = Math.hypot(o.x - t.x, o.y - t.y);
-          const score = d * ((cityOwnership[t.id] || 'ronin') === 'ronin' ? 0.6 : 1) + Math.random() * 3;
-          if (!best || score < best.score) best = { o, t, score };
+      const plan = planAiTurn({
+        factionId: autoFaction,
+        cityOwnership,
+        cities: CITIES,
+        cityStats,
+        cityTroops,
+        officers,
+        diplomacyState,
+        seasonId: activeSeasonId,
+        weatherId,
+      });
+      if (plan.action === 'fortify') {
+        const cityName = CITIES.find(c => c.id === plan.cityId)?.name || plan.cityId;
+        setCityStats(prev => {
+          const cur = prev[plan.cityId];
+          return cur
+            ? {
+                ...prev,
+                [plan.cityId]: {
+                  ...cur,
+                  defense: Math.min(100, cur.defense + plan.defenseGain),
+                  grain: cur.grain + plan.grainGain,
+                },
+              }
+            : prev;
+        });
+        if (plan.troopGain > 0) {
+          setCityTroops(prev => ({
+            ...prev,
+            [plan.cityId]: (prev[plan.cityId] ?? 0) + plan.troopGain,
+          }));
         }
+        setAutoStatus(
+          `🛡️ AI 托管：暂缓攻势，整顿 [${cityName}] 城防与兵备（防备 +${plan.defenseGain}，募兵 +${plan.troopGain.toLocaleString()}）`,
+        );
+        return;
       }
-      if (!best) return;
-      const generals = officers.filter(g => g.factionId === autoFaction);
-      const top = generals.sort((a, b) => {
-        const s = (g: Officer) => g.stats.leadership * 0.4 + g.stats.intelligence * 0.3 + g.stats.force * 0.3;
-        return s(b) - s(a);
-      })[0];
-      setExpeditionOriginId(best.o.id);
-      setExpeditionTargetId(best.t.id);
-      setAutoPending(top ? top.id : '');
-      setAutoStatus(`🤖 AI 决策：自 [${best.o.name}] 发兵攻打 [${best.t.name}]${top ? `，由 ${top.name} 挂帅` : ''}`);
+      if (plan.action !== 'attack') return;
+      const origCity = CITIES.find(c => c.id === plan.originCityId);
+      const targCity = CITIES.find(c => c.id === plan.targetCityId);
+      setExpeditionOriginId(plan.originCityId);
+      setExpeditionTargetId(plan.targetCityId);
+      setExpeditionTroopCount(plan.dispatchTroops);
+      setAutoPlannedTroops(plan.dispatchTroops);
+      setAutoPending(plan.attackingOfficer ? plan.attackingOfficer.id : '');
+      setAutoStatus(
+        `🤖 AI 决策：自 [${origCity?.name ?? plan.originCityId}] 调兵 ${plan.dispatchTroops.toLocaleString()} 攻打 [${targCity?.name ?? plan.targetCityId}]（胜率 ${plan.estimatedWinChance}%）${plan.attackingOfficer ? `，由 ${plan.attackingOfficer.name} 挂帅` : ''}`,
+      );
     }, WAR_PACING_PRESETS[warPacing].autoPlayIntervalMs);
     return () => clearTimeout(timer);
-  }, [autoPlay, autoPending, isExpeditionRunning, expeditionStep, cityOwnership, autoFaction, officers, mapTab, warPacing]);
+  }, [autoPlay, autoPending, isExpeditionRunning, expeditionStep, cityOwnership, cityStats, cityTroops, autoFaction, officers, diplomacyState, activeSeasonId, weatherId, mapTab, warPacing]);
 
   // Launch once selections have settled
   useEffect(() => {
@@ -1470,16 +1511,19 @@ export default function TacticalMap({
       return;
     }
     const t = setTimeout(() => {
+      const committed = autoPlannedTroops ?? selectedAttackingTroops;
       setAutoPending(null);
+      setAutoPlannedTroops(null);
       if (effectiveExpeditionOriginId && effectiveExpeditionTargetId) {
         executeExpedition(effectiveExpeditionOriginId, effectiveExpeditionTargetId, selectedGeneralId, {
           autoDeploy: true,
+          attackingTroops: committed,
           triggerSource: 'autoplay',
         });
       }
     }, 400);
     return () => clearTimeout(t);
-  }, [autoPlay, autoPending, selectedGeneralId, expeditionOriginId, expeditionTargetId, mapTab]);
+  }, [autoPlay, autoPending, autoPlannedTroops, selectedAttackingTroops, selectedGeneralId, expeditionOriginId, expeditionTargetId, mapTab]);
 
   // ===== Computer rivals: other factions attack on their own =====
   const [rivalsOn, setRivalsOn] = useState(false);
@@ -1489,6 +1533,7 @@ export default function TacticalMap({
   const [rivalLogs, setRivalLogs] = useState<string[]>([]);
   const rivalAnimTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const isRivalAnimPlayingRef = useRef(false);
+  const lastRivalFactionRef = useRef<string | null>(null);
 
   const clearRivalAnimation = () => {
     for (const t of rivalAnimTimersRef.current) clearTimeout(t);
@@ -1616,29 +1661,69 @@ export default function TacticalMap({
       const playerOnCooldown =
         lastPlayerWarEndedAtRef.current > 0 &&
         Date.now() - lastPlayerWarEndedAtRef.current < pacingCfg.playerSiegeCooldownMs;
-      const att = rivals[Math.floor(Math.random() * rivals.length)];
-      const owned = CITIES.filter(c => cityOwnership[c.id] === att);
-      const targets = CITIES.filter(c => {
-        const owner = cityOwnership[c.id] || 'ronin';
-        if (owner === att) return false;
-        if (playerOnCooldown && activeHumanFactions.includes(owner)) return false;
-        return true;
+      const att = selectNextAiFaction({
+        rivals,
+        cities: CITIES,
+        cityOwnership,
+        cityTroops,
+        lastActedFactionId: lastRivalFactionRef.current,
       });
-      let best: { o: City; t: City; s: number } | null = null;
-      for (const o of owned) for (const t of targets) {
-        const targetOwner = cityOwnership[t.id] || 'ronin';
-        const weight = activeHumanFactions.includes(targetOwner) ? 1.35 : 1;
-        const s = Math.hypot(o.x - t.x, o.y - t.y) * weight + Math.random() * 5;
-        if (!best || s < best.s) best = { o, t, s };
-      }
-      if (!best) return;
-      const def = cityOwnership[best.t.id] || 'ronin';
+      if (!att) return;
+      lastRivalFactionRef.current = att;
+
+      const plan = planAiTurn({
+        factionId: att,
+        cityOwnership,
+        cities: CITIES,
+        cityStats,
+        cityTroops,
+        officers,
+        diplomacyState,
+        seasonId: activeSeasonId,
+        weatherId,
+        protectedFactionIds: playerOnCooldown ? activeHumanFactions : [],
+      });
+
       const attFaction = FACTIONS.find(f => f.id === att);
-      const defFaction = FACTIONS.find(f => f.id === def);
       const an = attFaction?.name || att;
+
+      if (plan.action === 'fortify') {
+        const fortCityName = CITIES.find(c => c.id === plan.cityId)?.name || plan.cityId;
+        setCityStats(prev => {
+          const cur = prev[plan.cityId];
+          return cur
+            ? {
+                ...prev,
+                [plan.cityId]: {
+                  ...cur,
+                  defense: Math.min(100, cur.defense + plan.defenseGain),
+                  grain: cur.grain + plan.grainGain,
+                },
+              }
+            : prev;
+        });
+        if (plan.troopGain > 0) {
+          setCityTroops(prev => ({
+            ...prev,
+            [plan.cityId]: (prev[plan.cityId] ?? 0) + plan.troopGain,
+          }));
+        }
+        setRivalLogs(prev => [
+          `🛡️ 【${an}】整顿 ${fortCityName} 城防（+${plan.defenseGain}）并征募新卒 ${plan.troopGain.toLocaleString()}，蓄锐待机`,
+          ...prev,
+        ].slice(0, 8));
+        return;
+      }
+
+      if (plan.action !== 'attack') return;
+
+      const def = plan.defenderFactionId;
+      const defFaction = FACTIONS.find(f => f.id === def);
       const dn = def === 'ronin' ? '在野义军' : defFaction?.name || def;
-      const attGeneral = officers.find(g => g.factionId === att) ?? null;
-      const defGeneral = officers.find(g => g.factionId === def) ?? null;
+      const originCity = CITIES.find(c => c.id === plan.originCityId);
+      const targetCity = CITIES.find(c => c.id === plan.targetCityId);
+      const attGeneral = plan.attackingOfficer;
+      const defGeneral = plan.defendingOfficer;
       const playerInvolved = isPlayerFactionInBattle({
         attackerFactionId: att,
         defenderFactionId: def,
@@ -1648,42 +1733,46 @@ export default function TacticalMap({
 
       if (playerInvolved) {
         setRivalLogs(prev => [
-          `🚨 ⚔️ 【${an}】自 ${best.o.name} 发兵进犯我方【${best.t.name}】（${dn}），进入会战迎敌！`,
+          `🚨 ⚔️ 【${an}】自 ${originCity?.name ?? plan.originCityId} 点兵 ${plan.dispatchTroops.toLocaleString()} 进犯我方【${targetCity?.name ?? plan.targetCityId}】（${dn}），进入会战迎敌！`,
           ...prev,
         ].slice(0, 8));
 
         openWarModeForBattle({
-          originCityId: best.o.id,
-          targetCityId: best.t.id,
+          originCityId: plan.originCityId,
+          targetCityId: plan.targetCityId,
           attackerFactionId: att,
           defenderFactionId: def,
           attackingOfficerId: attGeneral?.id ?? null,
           defendingOfficerId: defGeneral?.id ?? null,
           autoDeploy: true,
+          attackingTroops: plan.dispatchTroops,
           triggerSource: 'rivals',
         });
         return;
       }
 
-      // AI vs AI / neutral clash: play animated battle on the tactical map without opening WarMode
-      const attScore = attGeneral
-        ? attGeneral.stats.leadership * 0.4 + attGeneral.stats.force * 0.35 + attGeneral.stats.intelligence * 0.25
-        : 62;
-      const defScore = defGeneral
-        ? defGeneral.stats.leadership * 0.4 + defGeneral.stats.force * 0.35 + defGeneral.stats.intelligence * 0.25
-        : (def === 'ronin' ? 45 : 62);
-      const cityDef = cityStats[best.t.id]?.defense ?? 70;
-      const attWins = attScore + Math.random() * 24 > defScore * 0.72 + cityDef * 0.38 + Math.random() * 16;
-      const successRate = Math.round((attScore / Math.max(1, attScore + defScore)) * 100);
-      const targetCityId = best.t.id;
+      // AI vs AI / neutral clash: resolve using commander power, troop ratio, defense & weather
+      const originCityId = plan.originCityId;
+      const targetCityId = plan.targetCityId;
+      const outcome = resolveAiVsAiBattle({
+        attOfficer: attGeneral,
+        defOfficer: defGeneral,
+        defenderFactionId: def,
+        originTroops: cityTroops[originCityId] ?? 10000,
+        dispatchTroops: plan.dispatchTroops,
+        targetTroops: cityTroops[targetCityId] ?? 8000,
+        targetDefense: cityStats[targetCityId]?.defense ?? 70,
+        seasonId: activeSeasonId,
+        weatherId,
+      });
 
       playRivalWarAnimation({
-        origId: best.o.id,
+        origId: originCityId,
         targId: targetCityId,
         attackerFactionId: att,
         defenderFactionId: def,
-        attWins,
-        successRate,
+        attWins: outcome.attWins,
+        successRate: outcome.successRate,
         attGeneralName: attGeneral?.name,
         defGeneralName: defGeneral?.name,
         onResolveOwnership: () => {
@@ -1691,22 +1780,25 @@ export default function TacticalMap({
             resolveWarBattleOwnership(
               prev,
               targetCityId,
-              attWins ? 'attacker' : 'defender',
+              outcome.attWins ? 'attacker' : 'defender',
               att,
               def,
             ).nextOwnership,
           );
-          if (attWins) {
-            setCityStats(prev => {
-              const cur = prev[targetCityId];
-              return cur ? { ...prev, [targetCityId]: { ...cur, defense: Math.max(25, cur.defense - 8) } } : prev;
-            });
-          }
+          setCityTroops(prev => ({
+            ...prev,
+            [originCityId]: outcome.nextOriginTroops,
+            [targetCityId]: outcome.nextTargetTroops,
+          }));
+          setCityStats(prev => {
+            const cur = prev[targetCityId];
+            return cur ? { ...prev, [targetCityId]: { ...cur, defense: outcome.nextTargetDefense } } : prev;
+          });
         },
       });
     }, WAR_PACING_PRESETS[warPacing].rivalIntervalMs + Math.round(Math.random() * 4000));
     return () => clearTimeout(timer);
-  }, [rivalsOn, controlledFactions, playerCombatantFactions, ownFactionId, cityOwnership, cityStats, isExpeditionRunning, expeditionStep, officers, mapTab, soundEnabled, warPacing]);
+  }, [rivalsOn, controlledFactions, playerCombatantFactions, ownFactionId, cityOwnership, cityStats, cityTroops, diplomacyState, activeSeasonId, weatherId, isExpeditionRunning, expeditionStep, officers, mapTab, soundEnabled, warPacing]);
 
   // Handle faction revision by user (used by directory table picker)
   const handleModifyController = (cityId: string, factionId: string) => {
@@ -1787,6 +1879,12 @@ export default function TacticalMap({
     const timer = setTimeout(() => {
       const { plan } = pendingCounterAttack;
       setPendingCounterAttack(null);
+      const counterTroops = computeRecommendedExpeditionTroops({
+        originTroops: cityTroops[plan.originCityId] ?? 0,
+        targetTroops: cityTroops[plan.targetCityId] ?? 0,
+        targetDefense: cityStats[plan.targetCityId]?.defense ?? 70,
+        isCounterAttack: true,
+      });
       openWarModeForBattle({
         originCityId: plan.originCityId,
         targetCityId: plan.targetCityId,
@@ -1795,11 +1893,12 @@ export default function TacticalMap({
         attackingOfficerId: plan.attackingOfficerId,
         defendingOfficerId: plan.defendingOfficerId,
         autoDeploy: true,
+        attackingTroops: counterTroops,
         triggerSource: 'counterattack',
       });
     }, WAR_PACING_PRESETS[warPacing].counterAttackGraceMs);
     return () => clearTimeout(timer);
-  }, [aiCounterAttackOn, pendingCounterAttack, mapTab, warPacing]);
+  }, [aiCounterAttackOn, pendingCounterAttack, mapTab, warPacing, cityTroops, cityStats]);
 
   const applyResolvedCoupResult = (res: CoupResolution) => {
     if (lastAppliedCoupNonceRef.current === res.nonce) return;
@@ -2780,45 +2879,96 @@ export default function TacticalMap({
   const handleAiAutoPlay = () => {
     if (isExpeditionRunning) return;
 
-    // Find all cities with a controlling faction that has at least one officer
-    const candidates = CITIES.filter(c => {
-      const owner = cityOwnership[c.id];
-      if (!owner || owner === 'ronin') return false;
-      return officers.some(o => o.factionId === owner);
-    });
+    const activeFactions = Array.from(
+      new Set(
+        CITIES.map(c => cityOwnership[c.id]).filter(
+          owner => Boolean(owner && owner !== 'ronin' && officers.some(o => o.factionId === owner)),
+        ),
+      ),
+    );
 
-    if (candidates.length === 0) {
+    if (activeFactions.length === 0) {
       pushMapToast('天下兵势未定，尚无同时拥有掌控城池与驻将的势力。', 'warn');
       return;
     }
 
-    // Pick a candidate origin city
-    const origin = candidates[Math.floor(Math.random() * candidates.length)];
-    const origOwner = cityOwnership[origin.id];
-    const availableOfficers = officers.filter(o => o.factionId === origOwner);
-    const general = availableOfficers[Math.floor(Math.random() * availableOfficers.length)];
+    const chosenFaction =
+      selectNextAiFaction({
+        rivals: activeFactions,
+        cities: CITIES,
+        cityOwnership,
+        cityTroops,
+        lastActedFactionId: lastRivalFactionRef.current,
+      }) ?? activeFactions[0];
+    lastRivalFactionRef.current = chosenFaction;
 
-    // Target selection: prefer neighboring or rival factions / ronin cities
-    const rivalCities = CITIES.filter(c => c.id !== origin.id && cityOwnership[c.id] !== origOwner);
-    const target = rivalCities.length > 0 
-      ? rivalCities[Math.floor(Math.random() * rivalCities.length)]
-      : CITIES.filter(c => c.id !== origin.id)[0];
+    const plan = planAiTurn({
+      factionId: chosenFaction,
+      cityOwnership,
+      cities: CITIES,
+      cityStats,
+      cityTroops,
+      officers,
+      diplomacyState,
+      seasonId: activeSeasonId,
+      weatherId,
+    });
 
-    if (!target || !general) return;
+    if (plan.action === 'fortify') {
+      const city = CITIES.find(c => c.id === plan.cityId);
+      setCityStats(prev => {
+        const cur = prev[plan.cityId];
+        return cur
+          ? {
+              ...prev,
+              [plan.cityId]: {
+                ...cur,
+                defense: Math.min(100, cur.defense + plan.defenseGain),
+                grain: cur.grain + plan.grainGain,
+              },
+            }
+          : prev;
+      });
+      if (plan.troopGain > 0) {
+        setCityTroops(prev => ({
+          ...prev,
+          [plan.cityId]: (prev[plan.cityId] ?? 0) + plan.troopGain,
+        }));
+      }
+      setInteriorLogs(prev => [
+        `🛡️ 【AI军师运筹】暂缓出征，加固 [${city?.name ?? plan.cityId}] 城防 +${plan.defenseGain} 并募兵 ${plan.troopGain.toLocaleString()}！`,
+        ...prev,
+      ]);
+      return;
+    }
+
+    if (plan.action !== 'attack') return;
+
+    const origin = CITIES.find(c => c.id === plan.originCityId);
+    const target = CITIES.find(c => c.id === plan.targetCityId);
+    const general =
+      plan.attackingOfficer ??
+      selectAiCommander(officers, chosenFaction, 'attack', {
+        seasonId: activeSeasonId,
+        weatherId,
+      });
+
+    if (!origin || !target || !general) return;
 
     setExpeditionOriginId(origin.id);
     setExpeditionTargetId(target.id);
     setSelectedGeneralId(general.id);
+    setExpeditionTroopCount(plan.dispatchTroops);
 
     // Provide visual notice and execute
     setInteriorLogs(prev => [
-      `🤖 【AI军师自主出征】[${origin.name}] 驻将 【${general.name}】 领军发起远征，剑指 [${target.name}]！`,
+      `🤖 【AI军师自主出征】[${origin.name}] 驻将 【${general.name}】 统兵 ${plan.dispatchTroops.toLocaleString()} 远征 [${target.name}]（胜率 ${plan.estimatedWinChance}%）！`,
       ...prev
     ]);
-
     setTimeout(() => {
       executeExpedition(origin.id, target.id, general.id, {
         autoDeploy: true,
+        attackingTroops: plan.dispatchTroops,
         triggerSource: 'autoplay',
       });
     }, 200);

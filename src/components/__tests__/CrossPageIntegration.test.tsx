@@ -683,11 +683,13 @@ describe('TacticalMap Expedition Origin & Nearby Target City Filters', () => {
     assert.ok(enemyHtml.includes('id="city-command-header"'), 'expected #city-command-header element');
     assert.ok(enemyHtml.includes('city-header-interactive'), 'expected smooth fade-in and hover pulse transition class on city header');
     assert.ok(enemyHtml.includes('id="btn-city-coup"'), 'expected #btn-city-coup button');
+    assert.ok(enemyHtml.includes('id="city-head-display"'), 'expected read-only #city-head-display on enemy city');
+    assert.ok(enemyHtml.includes('id="city-head-display"') && enemyHtml.includes('曹操'), 'expected default head 曹操 on Luoyang');
     assert.ok(!enemyHtml.includes('id="btn-city-claim"'), 'did not expect #btn-city-claim on enemy city');
     assert.ok(!enemyHtml.includes('id="btn-city-dissolve-faction"'), 'did not expect dissolve button for non-leader');
 
-    // 2. Neighbor unowned city (Chengdu -> ronin in 208 AD, adjacent to Shu Jingzhou): offers enabled Claim
-    const unownedHtml = renderToStaticMarkup(
+    // 2a. Neighbor unowned city (Chengdu -> ronin in 208 AD) WITHOUT faction head: disabled & grayed out
+    const unownedNoHeadHtml = renderToStaticMarkup(
       <TacticalMap
         selectedScenario={chibiScenario}
         officers={officers}
@@ -698,12 +700,71 @@ describe('TacticalMap Expedition Origin & Nearby Target City Filters', () => {
         requestedMapTab={{ tab: 'svg-map', nonce: 1 }}
       />,
     );
+    const noHeadClaimBtn = buttonTag(unownedNoHeadHtml, 'btn-city-claim');
+    assert.ok(noHeadClaimBtn, 'expected #btn-city-claim button');
+    assert.ok(noHeadClaimBtn.includes('disabled'), 'expected #btn-city-claim disabled when no faction head is appointed');
+    assert.ok(noHeadClaimBtn.includes('grayscale'), 'expected #btn-city-claim grayed out when no faction head is appointed');
+    assert.ok(noHeadClaimBtn.includes('出任太守'), 'expected tooltip explaining faction head requirement');
+    assert.ok(unownedNoHeadHtml.includes('id="select-city-head"'), 'expected #select-city-head selector');
+    const headSelectMatch = unownedNoHeadHtml.match(/<select[^>]*id="select-city-head"[^>]*>[\s\S]*?<\/select>/);
+    assert.ok(headSelectMatch, 'expected #select-city-head markup');
+    assert.ok(!headSelectMatch[0].includes('value="liubei"'), 'expected liubei excluded while already heading Jingzhou');
+    assert.ok(headSelectMatch[0].includes('value="guanyu"'), 'expected available officer guanyu in selector');
+    assert.ok(headSelectMatch[0].includes('value="zhangfei"'), 'expected available officer zhangfei in selector');
+    assert.ok(!unownedNoHeadHtml.includes('id="btn-city-coup"'), 'did not expect #btn-city-coup on unowned city');
+
+    const allOccupiedHtml = renderToStaticMarkup(
+      <TacticalMap
+        selectedScenario={chibiScenario}
+        officers={officers}
+        playerFactionId="shu"
+        protagonistId="guanyu"
+        currentCityId="成都"
+        initialCityHeads={{ jingzhou: 'liubei', hanzhong: 'guanyu', xiangping: 'zhangfei' }}
+        soundEnabled={false}
+        requestedMapTab={{ tab: 'svg-map', nonce: 1 }}
+      />,
+    );
+    const allOccupiedSelect = allOccupiedHtml.match(/<select[^>]*id="select-city-head"[^>]*>[\s\S]*?<\/select>/);
+    assert.ok(allOccupiedSelect, 'expected #select-city-head when all officers occupied');
+    assert.ok(allOccupiedSelect[0].includes('暂无空闲太守'), 'expected empty state when no unoccupied officers remain');
+    assert.ok(!allOccupiedSelect[0].includes('value="guanyu"'), 'expected occupied guanyu hidden');
+
+    // 2b. Neighbor unowned city with foreign faction head (caocao -> wei): still disabled
+    const foreignHeadHtml = renderToStaticMarkup(
+      <TacticalMap
+        selectedScenario={chibiScenario}
+        officers={officers}
+        playerFactionId="shu"
+        protagonistId="guanyu"
+        currentCityId="成都"
+        initialCityHeads={{ chengdu: 'caocao' }}
+        soundEnabled={false}
+        requestedMapTab={{ tab: 'svg-map', nonce: 1 }}
+      />,
+    );
+    const foreignHeadClaimBtn = buttonTag(foreignHeadHtml, 'btn-city-claim');
+    assert.ok(foreignHeadClaimBtn.includes('disabled'), 'expected #btn-city-claim disabled when head belongs to another faction');
+    assert.ok(foreignHeadHtml.includes('非本势力'), 'expected warning when appointed head belongs to another faction');
+
+    // 2c. Neighbor unowned city WITH Shu head appointed: offers enabled Claim
+    const unownedHtml = renderToStaticMarkup(
+      <TacticalMap
+        selectedScenario={chibiScenario}
+        officers={officers}
+        playerFactionId="shu"
+        protagonistId="guanyu"
+        currentCityId="成都"
+        initialCityHeads={{ chengdu: 'guanyu' }}
+        soundEnabled={false}
+        requestedMapTab={{ tab: 'svg-map', nonce: 1 }}
+      />,
+    );
     const neighborClaimBtn = buttonTag(unownedHtml, 'btn-city-claim');
     assert.ok(neighborClaimBtn, 'expected #btn-city-claim button');
-    assert.ok(!neighborClaimBtn.includes('disabled'), 'expected #btn-city-claim enabled on neighboring unowned city');
-    assert.ok(!unownedHtml.includes('id="btn-city-coup"'), 'did not expect #btn-city-coup on unowned city');
+    assert.ok(!neighborClaimBtn.includes('disabled'), 'expected #btn-city-claim enabled on neighboring unowned city with faction head');
 
-    // 2b. Distant non-neighbor unowned city (Shule -> ronin in 208 AD, far from Shu Jingzhou): grayed out & disabled
+    // 2d. Distant non-neighbor unowned city (Shule -> ronin in 208 AD) even with Shu head: grayed out & disabled
     const distantUnownedHtml = renderToStaticMarkup(
       <TacticalMap
         selectedScenario={chibiScenario}
@@ -711,6 +772,7 @@ describe('TacticalMap Expedition Origin & Nearby Target City Filters', () => {
         playerFactionId="shu"
         protagonistId="guanyu"
         currentCityId="疏勒"
+        initialCityHeads={{ shule: 'guanyu' }}
         soundEnabled={false}
         requestedMapTab={{ tab: 'svg-map', nonce: 1 }}
       />,
@@ -733,6 +795,7 @@ describe('TacticalMap Expedition Origin & Nearby Target City Filters', () => {
       />,
     );
     assert.ok(leaderOwnHtml.includes('id="btn-city-dissolve-faction"'), 'expected #btn-city-dissolve-faction button');
+    assert.ok(leaderOwnHtml.includes('未任命（将脱离本势力）'), 'expected warning that clearing head removes the city from faction');
     assert.ok(!leaderOwnHtml.includes('id="btn-city-coup"'), 'did not expect #btn-city-coup on own city');
     assert.ok(!leaderOwnHtml.includes('id="btn-city-claim"'), 'did not expect #btn-city-claim on own city');
 

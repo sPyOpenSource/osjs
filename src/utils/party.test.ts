@@ -1,7 +1,7 @@
 import { describe, it as test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Officer } from '../types';
-import { getCandidateOfficers } from './party';
+import { getCandidateOfficers, joinOfficerToFaction } from './party';
 
 function officer(id: string, factionId: string): Officer {
   return {
@@ -57,3 +57,24 @@ describe('protagonist candidates', () => {
     assert.equal(result.length, roster.length);
   });
 });
+
+describe('joinOfficerToFaction', () => {
+  test('moves a recruited ronin or foreign officer into the player faction', () => {
+    const roster = [officer('banchao', 'ronin'), officer('caocao', 'wei'), officer('liubei', 'shu')];
+    const afterRonin = joinOfficerToFaction(roster, 'banchao', 'shu');
+    assert.equal(afterRonin.find(o => o.id === 'banchao')?.factionId, 'shu');
+    assert.equal(afterRonin.find(o => o.id === 'caocao')?.factionId, 'wei');
+    assert.equal(roster.find(o => o.id === 'banchao')?.factionId, 'ronin');
+
+    const afterForeign = joinOfficerToFaction(afterRonin, 'caocao', 'shu');
+    assert.equal(afterForeign.find(o => o.id === 'caocao')?.factionId, 'shu');
+  });
+
+  test('no-ops when target faction is missing, ronin, or already matches', () => {
+    const roster = [officer('liubei', 'shu'), officer('banchao', 'ronin')];
+    assert.equal(joinOfficerToFaction(roster, 'banchao', undefined), roster);
+    assert.equal(joinOfficerToFaction(roster, 'banchao', 'ronin'), roster);
+    assert.equal(joinOfficerToFaction(roster, 'liubei', 'shu'), roster);
+  });
+});
+

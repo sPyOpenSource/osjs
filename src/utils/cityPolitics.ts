@@ -1,4 +1,5 @@
 import { Faction, Officer } from '../types';
+import { resolveOfficerCityName } from './officerCity';
 
 export interface CityControllerActionState {
   controllerId: string;
@@ -10,6 +11,8 @@ export interface CityControllerActionState {
   isLeader: boolean;
   ownFactionCityCount: number;
   isNeighborOfOwnFaction: boolean;
+  cityHeadOfficerId: string | null;
+  hasFactionHead: boolean;
   canClaim: boolean;
   canCoup: boolean;
   canDissolve: boolean;
@@ -173,10 +176,170 @@ export interface CityControllerContext {
   cities: { id: string; x?: number; y?: number }[];
   factions: Faction[];
   officers: Officer[];
+  cityHeads?: Record<string, string>;
   protagonistId?: string;
   playerFactionId?: string;
   playerFactions?: string[];
   dissolvedFactionIds?: Iterable<string>;
+}
+
+/**
+ * Determine whether `cityId` currently has at least one appointed head (太守)
+ * belonging to `factionId`.
+ */
+export function hasFactionCityHead({
+  cityId,
+  cityHeads,
+  officers,
+  factionId,
+}: {
+  cityId: string;
+  cityHeads?: Record<string, string>;
+  officers: Officer[];
+  factionId?: string;
+}): boolean {
+  if (!cityId || !factionId || factionId === 'ronin' || !cityHeads) {
+    return false;
+  }
+  const headOfficerId = cityHeads[cityId];
+  if (!headOfficerId) return false;
+  return officers.some(o => o.id === headOfficerId && o.factionId === factionId);
+}
+
+/**
+ * Appoint or clear the head (太守) of a city.
+ * When `factionId` is supplied, only officers belonging to that faction may be appointed.
+ * Each officer may serve as head of at most one city at a time.
+ */
+export function assignCityHead(
+  cityHeads: Record<string, string>,
+  cityId: string,
+  officerId: string,
+  officers: Officer[],
+  factionId?: string,
+): { ok: boolean; nextCityHeads: Record<string, string>; movedFromCityId?: string } {
+  if (!cityId) {
+    return { ok: false, nextCityHeads: cityHeads };
+  }
+  const nextCityHeads: Record<string, string> = { ...cityHeads };
+  if (!officerId) {
+    delete nextCityHeads[cityId];
+    return { ok: true, nextCityHeads };
+  }
+  const officer = officers.find(o => o.id === officerId);
+  if (!officer || (factionId && factionId !== 'ronin' && officer.factionId !== factionId)) {
+    return { ok: false, nextCityHeads: cityHeads };
+  }
+  let movedFromCityId: string | undefined;
+  for (const [existingCityId, existingOfficerId] of Object.entries(nextCityHeads)) {
+    if (existingOfficerId === officerId && existingCityId !== cityId) {
+      delete nextCityHeads[existingCityId];
+      movedFromCityId = existingCityId;
+    }
+  }
+  nextCityHeads[cityId] = officerId;
+  return { ok: true, nextCityHeads, movedFromCityId };
+}
+
+/**
+ * Release a city from `factionId` (back to unowned `ronin`) when it no longer has
+ * an appointed head (太守) belonging to `factionId`.
+ */
+export function releaseCityIfHeadless({
+  cityOwnership,
+  cityId,
+  cityHeads,
+  officers,
+  factionId,
+}: {
+  cityOwnership: Record<string, string>;
+  cityId: string;
+  cityHeads?: Record<string, string>;
+  officers: Officer[];
+  factionId?: string;
+}): { released: boolean; nextOwnership: Record<string, string> } {
+  if (!cityId || !factionId || factionId === 'ronin') {
+    return { released: false, nextOwnership: cityOwnership };
+  }
+  const owner = cityOwnership[cityId] || 'ronin';
+  if (owner !== factionId) {
+    return { released: false, nextOwnership: cityOwnership };
+  }
+  if (hasFactionCityHead({ cityId, cityHeads, officers, factionId })) {
+    return { released: false, nextOwnership: cityOwnership };
+  }
+  return {
+    released: true,
+    nextOwnership: {
+      ...cityOwnership,
+      [cityId]: 'ronin',
+    },
+  };
+}
+
+/**
+ * Assign a default head (太守) for each city at scenario start:
+ * - Each officer serves as head of at most one city.
+ * - Pass 1 matches unassigned officers from the city's owner whose home/origin matches the city.
+ * - Pass 2 fills remaining faction-owned (`owner !== 'ronin'`) cities with the highest-ranked
+ *   unassigned officer from that faction (faction leaders prioritized).
+ * - Larger cities (`basePopulation`) receive priority picks when a faction has fewer officers than cities.
+ */
+export function createDefaultCityHeads({
+  cities,
+  cityOwnership,
+  officers,
+  factions,
+}: {
+  cities: { id: string; name: string; basePopulation?: number }[];
+  cityOwnership: Record<string, string>;
+  officers: Officer[];
+  factions: Faction[];
+}): Record<string, string> {
+  const result: Record<string, string> = {};
+  const assignedOfficerIds = new Set<string>();
+  const factionById = new Map(factions.map(f => [f.id, f]));
+
+  const scoreOfficer = (o: Officer, ownerId: string): number => {
+    const faction = factionById.get(ownerId);
+    const rulerBonus = isOfficerFactionLeader(o, faction) ? 1000 : 0;
+    return rulerBonus + o.stats.leadership + o.stats.politics;
+  };
+
+  const sortedCities = [...cities].sort(
+    (a, b) => (b.basePopulation ?? 0) - (a.basePopulation ?? 0),
+  );
+
+  for (const city of sortedCities) {
+    const ownerId = cityOwnership[city.id] || 'ronin';
+    const matching = officers
+      .filter(
+        o =>
+          !assignedOfficerIds.has(o.id) &&
+          o.factionId === ownerId &&
+          resolveOfficerCityName(o) === city.name,
+      )
+      .sort((a, b) => scoreOfficer(b, ownerId) - scoreOfficer(a, ownerId));
+    if (matching[0]) {
+      result[city.id] = matching[0].id;
+      assignedOfficerIds.add(matching[0].id);
+    }
+  }
+
+  for (const city of sortedCities) {
+    if (result[city.id]) continue;
+    const ownerId = cityOwnership[city.id] || 'ronin';
+    if (ownerId === 'ronin') continue;
+    const candidates = officers
+      .filter(o => !assignedOfficerIds.has(o.id) && o.factionId === ownerId)
+      .sort((a, b) => scoreOfficer(b, ownerId) - scoreOfficer(a, ownerId));
+    if (candidates[0]) {
+      result[city.id] = candidates[0].id;
+      assignedOfficerIds.add(candidates[0].id);
+    }
+  }
+
+  return result;
 }
 
 /**
@@ -191,6 +354,7 @@ export function getCityControllerActionState({
   cities,
   factions,
   officers,
+  cityHeads,
   protagonistId,
   playerFactionId,
   playerFactions,
@@ -230,11 +394,23 @@ export function getCityControllerActionState({
   const isOwnCity = activePlayerFactionId !== 'ronin' && controllerId === activePlayerFactionId;
   const isEnemyCity = !isUnowned && !isOwnCity;
   const isLeader = isOfficerFactionLeader(protagonist, activeFaction);
+  const effectiveClaimFactionId =
+    activePlayerFactionId !== 'ronin' ? activePlayerFactionId : bannerFactionId;
   const isNeighborOfOwnFaction = isCityNeighborOfFaction({
     cityId,
     cityOwnership,
     cities,
-    factionId: activePlayerFactionId !== 'ronin' ? activePlayerFactionId : bannerFactionId,
+    factionId: effectiveClaimFactionId,
+  });
+  const rawHeadId = cityHeads?.[cityId];
+  const validHeadOfficer = rawHeadId
+    ? officers.find(o => o.id === rawHeadId)
+    : undefined;
+  const hasFactionHead = hasFactionCityHead({
+    cityId,
+    cityHeads,
+    officers,
+    factionId: effectiveClaimFactionId,
   });
 
   return {
@@ -247,6 +423,8 @@ export function getCityControllerActionState({
     isLeader,
     ownFactionCityCount,
     isNeighborOfOwnFaction,
+    cityHeadOfficerId: validHeadOfficer?.id ?? null,
+    hasFactionHead,
     canClaim: isUnowned && bannerFactionId !== 'ronin',
     canCoup: isEnemyCity && bannerFactionId !== 'ronin',
     canDissolve: isLeader && ownFactionCityCount > 0,
@@ -255,15 +433,37 @@ export function getCityControllerActionState({
 
 /**
  * Claim an unowned (`ronin`) city under the player's banner faction.
+ * Requires at least one officer from the claiming faction to be appointed as city head (太守).
  */
 export function applyClaimCity(
   cityOwnership: Record<string, string>,
   cityId: string,
   bannerFactionId: string,
-): { ok: boolean; nextOwnership: Record<string, string> } {
+  options?: {
+    cityHeads?: Record<string, string>;
+    officers?: Officer[];
+  },
+): {
+  ok: boolean;
+  nextOwnership: Record<string, string>;
+  reason?: 'not_unowned' | 'invalid_faction' | 'missing_faction_head';
+} {
   const current = cityOwnership[cityId] || 'ronin';
-  if (current !== 'ronin' || !bannerFactionId || bannerFactionId === 'ronin') {
-    return { ok: false, nextOwnership: cityOwnership };
+  if (current !== 'ronin') {
+    return { ok: false, nextOwnership: cityOwnership, reason: 'not_unowned' };
+  }
+  if (!bannerFactionId || bannerFactionId === 'ronin') {
+    return { ok: false, nextOwnership: cityOwnership, reason: 'invalid_faction' };
+  }
+  if (
+    !hasFactionCityHead({
+      cityId,
+      cityHeads: options?.cityHeads,
+      officers: options?.officers ?? [],
+      factionId: bannerFactionId,
+    })
+  ) {
+    return { ok: false, nextOwnership: cityOwnership, reason: 'missing_faction_head' };
   }
   return {
     ok: true,

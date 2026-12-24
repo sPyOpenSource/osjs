@@ -8,6 +8,7 @@ import {
   getCandidateOfficers,
   getForeignRecruitCost,
   getRecruitRefusal,
+  joinOfficerToFaction,
   MAX_COMPANIONS,
 } from './utils/party';
 import { pairKey } from './utils/geopolitics';
@@ -390,12 +391,18 @@ export default function App() {
     }
 
     setRecruitNotice(null);
+    setOfficers(prev => joinOfficerToFaction(prev, officerId, activePlayerFactionId));
     setParty(prev => ({ ...prev, companionIds: [...prev.companionIds, officerId] }));
     setRpgCharacters(prev => (prev[officerId] ? prev : { ...prev, [officerId]: createRpgCharacter(officerId) }));
+    const targetFactionName =
+      activePlayerFactionId && activePlayerFactionId !== 'ronin'
+        ? FACTIONS.find(f => f.id === activePlayerFactionId)?.name
+        : undefined;
+    const joinedSuffix = targetFactionName ? `并加入 ${targetFactionName}` : '';
     setRpgLog(prev => [
       foreignCost > 0
-        ? `【跨势礼聘】耗银 ${foreignCost} 金延揽 ${officer.name} 加入队伍${isPoachedForeign ? `（原属势力好感 ${FOREIGN_POACH_RELATION_PENALTY}）` : ''}`
-        : `【招募】${officer.name} 加入队伍`,
+        ? `【跨势礼聘】耗银 ${foreignCost} 金延揽 ${officer.name} 加入队伍${joinedSuffix}${isPoachedForeign ? `（原属势力好感 ${FOREIGN_POACH_RELATION_PENALTY}）` : ''}`
+        : `【招募】${officer.name} 加入队伍${joinedSuffix}`,
       ...prev,
     ].slice(0, 50));
   }, [party, officers, relationships, diplomacyState, activePlayerFactionId, playerGold]);

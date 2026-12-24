@@ -230,3 +230,23 @@ export function getCandidateOfficers(
   return officers;
 }
 
+/**
+ * Assign a recruited/hired officer to the player's active faction.
+ * No-op when `factionId` is missing, `'ronin'`, or the officer already belongs to it.
+ */
+export function joinOfficerToFaction(
+  officers: Officer[],
+  officerId: string,
+  factionId?: string,
+): Officer[] {
+  if (!factionId || factionId === 'ronin') return officers;
+  let changed = false;
+  const next = officers.map(officer => {
+    if (officer.id !== officerId || officer.factionId === factionId) return officer;
+    changed = true;
+    return { ...officer, factionId };
+  });
+  return changed ? next : officers;
+}
+
+

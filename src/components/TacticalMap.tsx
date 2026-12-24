@@ -53,13 +53,16 @@ import {
 import {
   AiCounterAttackPlan,
   applyClaimCity,
+  assignCityHead,
   CoupChallenge,
   CoupResolution,
   applyDissolveFaction,
+  createDefaultCityHeads,
   getCityControllerActionState,
   getNearbyCitiesForOrigin,
   isPlayerFactionInBattle,
   planAiCounterAttack,
+  releaseCityIfHeadless,
   resolveWarBattleOwnership,
   selectCoupDuelists,
   shouldTriggerAiCounterAttack,
@@ -709,6 +712,7 @@ interface TacticalMapProps {
   initialBattleVisual?: ExpeditionBattleVisual & { step: number };
   onStartCoupDuel?: (challenge: CoupChallenge) => void;
   coupResolution?: CoupResolution | null;
+  initialCityHeads?: Record<string, string>;
 }
 
 export default function TacticalMap({ 
@@ -750,6 +754,7 @@ export default function TacticalMap({
   initialBattleVisual,
   onStartCoupDuel,
   coupResolution,
+  initialCityHeads,
 }: TacticalMapProps) {
   const [mapTab, setMapTab] = useState<'svg-map' | 'cities-all' | 'city-view' | 'war-mode' | 'global-trade' | 'diplomacy' | 'disasters' | 'migrations' | 'world-2026' | '3d-viewer'>(
     () => requestedMapTab?.tab ?? 'svg-map'
@@ -881,6 +886,44 @@ export default function TacticalMap({
       setSelectedFactionFilter('all');
     }
   }, [selectedFactionFilter, activeMapFactions, neutralMapCityCount]);
+  const [cityHeads, setCityHeads] = useState<Record<string, string>>(
+    () =>
+      initialCityHeads ??
+      createDefaultCityHeads({
+        cities: CITIES,
+        cityOwnership,
+        officers,
+        factions: FACTIONS,
+      }),
+  );
+  const prevScenarioIdRef = useRef<string>(selectedScenario.id);
+  const prevOfficerFactionsRef = useRef<Record<string, string>>(
+    Object.fromEntries(officers.map(o => [o.id, o.factionId])),
+  );
+  useEffect(() => {
+    const prevFactions = prevOfficerFactionsRef.current;
+    const switchedOfficerIds = new Set<string>();
+    const nextFactions: Record<string, string> = {};
+    for (const o of officers) {
+      nextFactions[o.id] = o.factionId;
+      if (prevFactions[o.id] && prevFactions[o.id] !== o.factionId) {
+        switchedOfficerIds.add(o.id);
+      }
+    }
+    prevOfficerFactionsRef.current = nextFactions;
+    if (switchedOfficerIds.size === 0) return;
+    setCityHeads(prev => {
+      let changed = false;
+      const next = { ...prev };
+      for (const [cid, oid] of Object.entries(next)) {
+        if (switchedOfficerIds.has(oid)) {
+          delete next[cid];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [officers]);
   const [dissolvedFactionIds, setDissolvedFactionIds] = useState<string[]>([]);
   const [politicsNotice, setPoliticsNotice] = useState<{ kind: 'claim' | 'coup' | 'dissolve'; text: string } | null>(null);
   const [inlineCoupChallenge, setInlineCoupChallenge] = useState<CoupChallenge | null>(null);
@@ -1011,7 +1054,8 @@ export default function TacticalMap({
 
   // Sync ownership when scenario shifts
   useEffect(() => {
-    setCityOwnership(getScenarioDefaultOwnership(selectedScenario.id));
+    const nextOwnership = getScenarioDefaultOwnership(selectedScenario.id);
+    setCityOwnership(nextOwnership);
     // Default cities reset
     if (selectedScenario.id === 'present') {
       setExpeditionOriginId('rome');
@@ -1036,6 +1080,17 @@ export default function TacticalMap({
     setMigrationState(createInitialMigrationState());
     setWorldState(createWorldState(FACTIONS));
     setDissolvedFactionIds([]);
+    if (prevScenarioIdRef.current !== selectedScenario.id) {
+      setCityHeads(
+        createDefaultCityHeads({
+          cities: CITIES,
+          cityOwnership: nextOwnership,
+          officers,
+          factions: FACTIONS,
+        }),
+      );
+      prevScenarioIdRef.current = selectedScenario.id;
+    }
     setPoliticsNotice(null);
     setInlineCoupChallenge(null);
     setActiveWarBattle(null);
@@ -1316,6 +1371,7 @@ export default function TacticalMap({
         cities: CITIES,
         factions: FACTIONS,
         officers,
+        cityHeads,
         protagonistId,
         playerFactionId,
         playerFactions: initialPlayerFactions,
@@ -1325,6 +1381,7 @@ export default function TacticalMap({
       selectedCity.id,
       cityOwnership,
       officers,
+      cityHeads,
       protagonistId,
       playerFactionId,
       initialPlayerFactions,
@@ -1335,6 +1392,23 @@ export default function TacticalMap({
     FACTIONS.find(f => f.id === cityActionState.bannerFactionId) || FACTIONS[0];
   const activePlayerFaction =
     FACTIONS.find(f => f.id === cityActionState.activePlayerFactionId) || FACTIONS[FACTIONS.length - 1];
+  const claimFactionId =
+    cityActionState.activePlayerFactionId !== 'ronin'
+      ? cityActionState.activePlayerFactionId
+      : cityActionState.bannerFactionId;
+  const claimFactionOfficers = useMemo(() => {
+    const occupiedByOtherCity = new Set(
+      Object.entries(cityHeads)
+        .filter(([cid]) => cid !== selectedCity.id)
+        .map(([, oid]) => oid),
+    );
+    return officers
+      .filter(o => o.factionId === claimFactionId && !occupiedByOtherCity.has(o.id))
+      .sort((a, b) => (b.stats.leadership + b.stats.politics) - (a.stats.leadership + a.stats.politics));
+  }, [officers, claimFactionId, cityHeads, selectedCity.id]);
+  const selectedCityHeadOfficer = cityActionState.cityHeadOfficerId
+    ? officers.find(o => o.id === cityActionState.cityHeadOfficerId)
+    : undefined;
   const ownCities = useMemo(
     () =>
       ownFactionId
@@ -1857,15 +1931,78 @@ export default function TacticalMap({
     }));
   };
 
+  // Appoint or clear the city head (太守) from the player's faction
+  const handleAssignCityHead = (cityId: string, officerId: string) => {
+    const city = CITIES.find(c => c.id === cityId);
+    const res = assignCityHead(cityHeads, cityId, officerId, officers, claimFactionId);
+    if (!res.ok) return;
+    setCityHeads(res.nextCityHeads);
+    if (!officerId) {
+      const release = releaseCityIfHeadless({
+        cityOwnership,
+        cityId,
+        cityHeads: res.nextCityHeads,
+        officers,
+        factionId: claimFactionId,
+      });
+      if (release.released) {
+        setCityOwnership(release.nextOwnership);
+        const msg = `因【${city?.name ?? cityId}】已无太守坐镇，该城已脱离 ${bannerFaction.name} 归于无主（在野）。`;
+        setPoliticsNotice({ kind: 'dissolve', text: msg });
+        setInteriorLogs(prev => [`【城池脱离】${msg}`, ...prev].slice(0, 40));
+        return;
+      }
+      const msg = `已解除【${city?.name ?? cityId}】太守职务。`;
+      setPoliticsNotice({ kind: 'claim', text: msg });
+      setInteriorLogs(prev => [`【太守任免】${msg}`, ...prev].slice(0, 40));
+      return;
+    }
+    const officer = officers.find(o => o.id === officerId);
+    let movedCityName: string | null = null;
+    let releasedMovedCity = false;
+    if (res.movedFromCityId) {
+      movedCityName = CITIES.find(c => c.id === res.movedFromCityId)?.name ?? res.movedFromCityId;
+      const movedRelease = releaseCityIfHeadless({
+        cityOwnership,
+        cityId: res.movedFromCityId,
+        cityHeads: res.nextCityHeads,
+        officers,
+        factionId: claimFactionId,
+      });
+      if (movedRelease.released) {
+        setCityOwnership(movedRelease.nextOwnership);
+        releasedMovedCity = true;
+      }
+    }
+    const msg = movedCityName
+      ? releasedMovedCity
+        ? `已将 ${officer?.name ?? officerId} 由【${movedCityName}】调任为【${city?.name ?? cityId}】太守；【${movedCityName}】因无太守已脱离 ${bannerFaction.name}。`
+        : `已将 ${officer?.name ?? officerId} 由【${movedCityName}】调任为【${city?.name ?? cityId}】太守。`
+      : `已任命 ${officer?.name ?? officerId} 为【${city?.name ?? cityId}】太守。`;
+    setPoliticsNotice({ kind: releasedMovedCity ? 'dissolve' : 'claim', text: msg });
+    setInteriorLogs(prev => [`【太守任免】${msg}`, ...prev].slice(0, 40));
+  };
+
   // Claim an unowned (ronin) city for the player's banner faction
   const handleClaimCity = (cityId: string) => {
     if (!cityActionState.isNeighborOfOwnFaction) return;
     const city = CITIES.find(c => c.id === cityId);
-    const res = applyClaimCity(cityOwnership, cityId, cityActionState.bannerFactionId);
+    if (!cityActionState.hasFactionHead) {
+      const msg = `【${city?.name ?? cityId}】尚未任命 ${bannerFaction.name} 太守，需至少一名本势力将领出任太守方可占领。`;
+      setPoliticsNotice({ kind: 'claim', text: msg });
+      return;
+    }
+    const res = applyClaimCity(cityOwnership, cityId, cityActionState.bannerFactionId, {
+      cityHeads,
+      officers,
+    });
     if (!res.ok) return;
     setCityOwnership(res.nextOwnership);
     setDissolvedFactionIds(prev => prev.filter(id => id !== cityActionState.bannerFactionId));
-    const msg = `已宣称占领无主之地【${city?.name ?? cityId}】，归入 ${bannerFaction.name}！`;
+    const headName = selectedCityHeadOfficer?.name;
+    const msg = headName
+      ? `已由太守 ${headName} 坐镇，宣称占领无主之地【${city?.name ?? cityId}】，归入 ${bannerFaction.name}！`
+      : `已宣称占领无主之地【${city?.name ?? cityId}】，归入 ${bannerFaction.name}！`;
     setPoliticsNotice({ kind: 'claim', text: msg });
     setInteriorLogs(prev => [`【宣称占领】${msg}`, ...prev].slice(0, 40));
   };
@@ -2064,6 +2201,13 @@ export default function TacticalMap({
     const res = applyDissolveFaction(cityOwnership, CITIES, targetFactionId);
     if (!res.ok) return;
     setCityOwnership(res.nextOwnership);
+    setCityHeads(prev => {
+      const next = { ...prev };
+      for (const releasedId of res.releasedCityIds) {
+        delete next[releasedId];
+      }
+      return next;
+    });
     setDissolvedFactionIds(prev =>
       prev.includes(targetFactionId) ? prev : [...prev, targetFactionId],
     );
@@ -3024,7 +3168,8 @@ export default function TacticalMap({
   };
 
   const handleResetMap = () => {
-    setCityOwnership(getScenarioDefaultOwnership(selectedScenario.id));
+    const defaultOwnership = getScenarioDefaultOwnership(selectedScenario.id);
+    setCityOwnership(defaultOwnership);
     setExpeditionLogs([]);
     setExpeditionStep(-1);
     setIsExpeditionRunning(false);
@@ -3034,6 +3179,14 @@ export default function TacticalMap({
     setWorldState(createWorldState(FACTIONS));
     setMigrationState(createInitialMigrationState());
     setDissolvedFactionIds([]);
+    setCityHeads(
+      createDefaultCityHeads({
+        cities: CITIES,
+        cityOwnership: defaultOwnership,
+        officers,
+        factions: FACTIONS,
+      }),
+    );
     setPoliticsNotice(null);
     setInlineCoupChallenge(null);
     setActiveWarBattle(null);
@@ -4686,26 +4839,33 @@ export default function TacticalMap({
                         政变
                       </button>
                     )}
-                    {cityActionState.canClaim && (
-                      <button
-                        id="btn-city-claim"
-                        type="button"
-                        disabled={!cityActionState.isNeighborOfOwnFaction}
-                        onClick={() => handleClaimCity(selectedCity.id)}
-                        className={`px-2 py-0.5 text-[10px] font-mono font-bold rounded border transition-colors ${
-                          cityActionState.isNeighborOfOwnFaction
-                            ? 'border-emerald-500/40 bg-emerald-950/70 text-emerald-200 hover:bg-emerald-900/80 cursor-pointer'
-                            : 'border-slate-700/60 bg-slate-900/60 text-slate-500 opacity-45 grayscale cursor-not-allowed'
-                        }`}
-                        title={
-                          cityActionState.isNeighborOfOwnFaction
-                            ? `宣称占领无主之城 ${selectedCity.name} 归入 ${bannerFaction.name}`
-                            : `${selectedCity.name} 并非 ${bannerFaction.name} 邻近城池，暂不可占领`
-                        }
-                      >
-                        占领
-                      </button>
-                    )}
+                    {cityActionState.canClaim && (() => {
+                      const canExecuteClaim =
+                        cityActionState.isNeighborOfOwnFaction && cityActionState.hasFactionHead;
+                      const claimTitle = !cityActionState.isNeighborOfOwnFaction && !cityActionState.hasFactionHead
+                        ? `${selectedCity.name} 并非 ${bannerFaction.name} 邻近城池，且尚未任命本势力太守，暂不可占领`
+                        : !cityActionState.isNeighborOfOwnFaction
+                          ? `${selectedCity.name} 并非 ${bannerFaction.name} 邻近城池，暂不可占领`
+                          : !cityActionState.hasFactionHead
+                            ? `${selectedCity.name} 需至少一名 ${bannerFaction.name} 将领出任太守，方可宣称占领`
+                            : `宣称占领无主之城 ${selectedCity.name} 归入 ${bannerFaction.name}`;
+                      return (
+                        <button
+                          id="btn-city-claim"
+                          type="button"
+                          disabled={!canExecuteClaim}
+                          onClick={() => handleClaimCity(selectedCity.id)}
+                          className={`px-2 py-0.5 text-[10px] font-mono font-bold rounded border transition-colors ${
+                            canExecuteClaim
+                              ? 'border-emerald-500/40 bg-emerald-950/70 text-emerald-200 hover:bg-emerald-900/80 cursor-pointer'
+                              : 'border-slate-700/60 bg-slate-900/60 text-slate-500 opacity-45 grayscale cursor-not-allowed'
+                          }`}
+                          title={claimTitle}
+                        >
+                          占领
+                        </button>
+                      );
+                    })()}
                     {cityActionState.canDissolve && (
                       <button
                         id="btn-city-dissolve-faction"
@@ -4784,14 +4944,66 @@ export default function TacticalMap({
                 </div>
               )}
 
-              <div className="bg-slate-900/45 border border-slate-900 rounded-xl px-3.5 py-2.5 flex justify-between items-center text-xs">
-                <span className="text-slate-400 font-mono inline-flex items-center gap-1">
-                  <Flag size={11} className="text-amber-500" />
-                  执政
-                </span>
-                <span className="font-serif font-bold" style={{ color: selectedCityController.color }}>
-                  {selectedCityController.name} · {selectedCityController.ruler}
-                </span>
+              <div className="bg-slate-900/45 border border-slate-900 rounded-xl px-3.5 py-2.5 space-y-2 text-xs">
+                <div className="flex justify-between items-center">
+                  <span className="text-slate-400 font-mono inline-flex items-center gap-1">
+                    <Flag size={11} className="text-amber-500" />
+                    执政
+                  </span>
+                  <span className="font-serif font-bold" style={{ color: selectedCityController.color }}>
+                    {selectedCityController.name} · {selectedCityController.ruler}
+                  </span>
+                </div>
+                {(cityActionState.isUnowned || cityActionState.isOwnCity) && claimFactionId !== 'ronin' ? (
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/70">
+                    <label htmlFor="select-city-head" className="text-slate-400 font-mono shrink-0">
+                      太守
+                    </label>
+                    <div className="flex items-center gap-1.5 min-w-0 flex-1 justify-end">
+                      <select
+                        id="select-city-head"
+                        value={
+                          selectedCityHeadOfficer && selectedCityHeadOfficer.factionId === claimFactionId
+                            ? selectedCityHeadOfficer.id
+                            : ''
+                        }
+                        onChange={e => handleAssignCityHead(selectedCity.id, e.target.value)}
+                        className="max-w-[190px] w-full bg-slate-950/90 border border-slate-700/80 rounded-md px-2 py-1 text-[11px] font-sans text-slate-200 focus:outline-none focus:border-amber-500/60"
+                        title={
+                          cityActionState.isUnowned
+                            ? `任命一名 ${bannerFaction.name} 将领出任太守后方可占领`
+                            : `指定 ${bannerFaction.name} 将领担任城池太守`
+                        }
+                      >
+                        <option value="">
+                          {selectedCityHeadOfficer && selectedCityHeadOfficer.factionId !== claimFactionId
+                            ? `${selectedCityHeadOfficer.name}（非本势力，请改任）`
+                            : claimFactionOfficers.length === 0
+                              ? '暂无空闲太守'
+                              : cityActionState.isUnowned
+                                ? '未任命（占领需太守）'
+                                : '未任命（将脱离本势力）'}
+                        </option>
+                        {claimFactionOfficers.map(o => (
+                          <option key={o.id} value={o.id}>
+                            {o.name} (统{o.stats.leadership} 政{o.stats.politics})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex justify-between items-center pt-2 border-t border-slate-800/70">
+                    <span className="text-slate-400 font-mono">太守</span>
+                    <span
+                      id="city-head-display"
+                      className="font-serif font-semibold"
+                      style={{ color: selectedCityHeadOfficer ? selectedCityController.color : undefined }}
+                    >
+                      {selectedCityHeadOfficer ? selectedCityHeadOfficer.name : '暂无'}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Stationed officers listing */}

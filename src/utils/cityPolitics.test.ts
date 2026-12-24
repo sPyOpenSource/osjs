@@ -5,14 +5,18 @@ import {
   applyClaimCity,
   applyCoupCity,
   applyDissolveFaction,
+  assignCityHead,
+  createDefaultCityHeads,
   doesFactionControlAnyCity,
   doesFactionControlCity,
   evaluateWarSiegeOutcome,
   getCityControllerActionState,
+  hasFactionCityHead,
   isCityNeighborOfFaction,
   isOfficerFactionLeader,
   isPlayerFactionInBattle,
   planAiCounterAttack,
+  releaseCityIfHeadless,
   resolveCoupOutcome,
   resolveStarterCityName,
   resolveWarBattleOwnership,
@@ -94,8 +98,21 @@ test('unowned city allows claim and adopts player banner faction', () => {
   assert.equal(state.isUnowned, true);
   assert.equal(state.canClaim, true);
   assert.equal(state.canCoup, false);
+  assert.equal(state.hasFactionHead, false);
 
-  const claim = applyClaimCity(ownership, 'guangzong', state.bannerFactionId);
+  const blockedClaim = applyClaimCity(ownership, 'guangzong', state.bannerFactionId, {
+    cityHeads: {},
+    officers: FAMOUS_OFFICERS,
+  });
+  assert.equal(blockedClaim.ok, false);
+  assert.equal(blockedClaim.reason, 'missing_faction_head');
+
+  const assigned = assignCityHead({}, 'guangzong', 'guanyu', FAMOUS_OFFICERS, 'shu');
+  assert.equal(assigned.ok, true);
+  const claim = applyClaimCity(ownership, 'guangzong', state.bannerFactionId, {
+    cityHeads: assigned.nextCityHeads,
+    officers: FAMOUS_OFFICERS,
+  });
   assert.equal(claim.ok, true);
   assert.equal(claim.nextOwnership.guangzong, 'shu');
 });
@@ -589,3 +606,132 @@ test('isCityNeighborOfFaction and getCityControllerActionState gate claim eligib
   assert.equal(distantState.canClaim, true);
   assert.equal(distantState.isNeighborOfOwnFaction, false);
 });
+
+test('assignCityHead enforces faction membership and transfers single-city governor cleanly', () => {
+  const wrongFaction = assignCityHead({}, 'chengdu', 'caocao', FAMOUS_OFFICERS, 'shu');
+  assert.equal(wrongFaction.ok, false);
+  assert.equal(wrongFaction.nextCityHeads.chengdu, undefined);
+
+  const first = assignCityHead({}, 'chengdu', 'guanyu', FAMOUS_OFFICERS, 'shu');
+  assert.equal(first.ok, true);
+  assert.equal(first.nextCityHeads.chengdu, 'guanyu');
+  assert.equal(
+    hasFactionCityHead({
+      cityId: 'chengdu',
+      cityHeads: first.nextCityHeads,
+      officers: FAMOUS_OFFICERS,
+      factionId: 'shu',
+    }),
+    true,
+  );
+  assert.equal(
+    hasFactionCityHead({
+      cityId: 'chengdu',
+      cityHeads: first.nextCityHeads,
+      officers: FAMOUS_OFFICERS,
+      factionId: 'wei',
+    }),
+    false,
+  );
+
+  const moved = assignCityHead(first.nextCityHeads, 'hanzhong', 'guanyu', FAMOUS_OFFICERS, 'shu');
+  assert.equal(moved.ok, true);
+  assert.equal(moved.movedFromCityId, 'chengdu');
+  assert.equal(moved.nextCityHeads.chengdu, undefined);
+  assert.equal(moved.nextCityHeads.hanzhong, 'guanyu');
+
+  const cleared = assignCityHead(moved.nextCityHeads, 'hanzhong', '', FAMOUS_OFFICERS, 'shu');
+  assert.equal(cleared.ok, true);
+  assert.equal(cleared.nextCityHeads.hanzhong, undefined);
+});
+
+test('createDefaultCityHeads assigns unique matching/leader heads per city at start', () => {
+  const cities = [
+    { id: 'xuchang', name: '许昌', basePopulation: 180000 },
+    { id: 'luoyang', name: '洛阳', basePopulation: 250000 },
+    { id: 'xiapi', name: '下邳', basePopulation: 120000 },
+    { id: 'jingzhou', name: '荆州', basePopulation: 160000 },
+    { id: 'chengdu', name: '成都', basePopulation: 170000 },
+    { id: 'shule', name: '疏勒', basePopulation: 60000 },
+  ];
+  const ownership = {
+    xuchang: 'wei',
+    luoyang: 'wei',
+    xiapi: 'wei',
+    jingzhou: 'shu',
+    chengdu: 'ronin',
+    shule: 'ronin',
+  };
+
+  const heads = createDefaultCityHeads({
+    cities,
+    cityOwnership: ownership,
+    officers: FAMOUS_OFFICERS,
+    factions: FACTIONS,
+  });
+
+  // Home matches take priority for faction-owned cities
+  assert.equal(heads.xuchang, 'caocao');
+  assert.equal(heads.luoyang, 'simayi');
+  assert.equal(heads.xiapi, 'zhangliao');
+  // Faction leader prioritized for owned city without a home match
+  assert.equal(heads.jingzhou, 'liubei');
+  // Matching ronin officer heads their home city; unowned city without ronin match stays open
+  assert.equal(heads.shule, 'banchao');
+  assert.equal(heads.chengdu, undefined);
+  // Every assigned officer serves at most one city
+  const assignedValues = Object.values(heads);
+  assert.equal(new Set(assignedValues).size, assignedValues.length);
+});
+
+test('releaseCityIfHeadless removes a city from its faction when it has no head from that faction', () => {
+  const ownership = { jingzhou: 'shu', luoyang: 'wei' };
+
+  // City with valid faction head stays owned
+  const kept = releaseCityIfHeadless({
+    cityOwnership: ownership,
+    cityId: 'jingzhou',
+    cityHeads: { jingzhou: 'liubei' },
+    officers: FAMOUS_OFFICERS,
+    factionId: 'shu',
+  });
+  assert.equal(kept.released, false);
+  assert.equal(kept.nextOwnership.jingzhou, 'shu');
+
+  // City whose head was cleared reverts to ronin
+  const cleared = releaseCityIfHeadless({
+    cityOwnership: ownership,
+    cityId: 'jingzhou',
+    cityHeads: {},
+    officers: FAMOUS_OFFICERS,
+    factionId: 'shu',
+  });
+  assert.equal(cleared.released, true);
+  assert.equal(cleared.nextOwnership.jingzhou, 'ronin');
+  assert.equal(cleared.nextOwnership.luoyang, 'wei');
+
+  // City whose head belongs to another faction also reverts to ronin
+  const foreignHead = releaseCityIfHeadless({
+    cityOwnership: ownership,
+    cityId: 'jingzhou',
+    cityHeads: { jingzhou: 'caocao' },
+    officers: FAMOUS_OFFICERS,
+    factionId: 'shu',
+  });
+  assert.equal(foreignHead.released, true);
+  assert.equal(foreignHead.nextOwnership.jingzhou, 'ronin');
+
+  // Does not release another faction's city
+  const otherFaction = releaseCityIfHeadless({
+    cityOwnership: ownership,
+    cityId: 'luoyang',
+    cityHeads: {},
+    officers: FAMOUS_OFFICERS,
+    factionId: 'shu',
+  });
+  assert.equal(otherFaction.released, false);
+  assert.equal(otherFaction.nextOwnership.luoyang, 'wei');
+});
+
+
+

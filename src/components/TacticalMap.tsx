@@ -786,19 +786,44 @@ export default function TacticalMap({
   const [showMigrations, setShowMigrations] = useState(true);
   const [showTopography, setShowTopography] = useState(false);
   const [isWideView, setIsWideView] = useState(false);
-  // Double-click zoom for the tactical map canvas
+  // Interactive pan & zoom for the tactical map canvas
   const [mapZoom, setMapZoom] = useState(1);
   const [zoomOrigin, setZoomOrigin] = useState({ x: 50, y: 50 });
+  const [mapPan, setMapPan] = useState({ x: 0, y: 0 });
+  const [isPanningMap, setIsPanningMap] = useState(false);
+  const [hoveredCityId, setHoveredCityId] = useState<string | null>(null);
+  const panStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const clampPan = (zoom: number, panX: number, panY: number) => {
+    const maxOffset = Math.max(0, (zoom - 1) * 42);
+    return {
+      x: Math.min(maxOffset, Math.max(-maxOffset, panX)),
+      y: Math.min(maxOffset, Math.max(-maxOffset, panY)),
+    };
+  };
   const resetMapZoom = () => {
     setMapZoom(1);
     setZoomOrigin({ x: 50, y: 50 });
+    setMapPan({ x: 0, y: 0 });
     setSelectedTheater('all');
+  };
+  const adjustMapZoom = (delta: number) => {
+    setMapZoom(prev => {
+      const next = Number(Math.min(3, Math.max(1, prev + delta)).toFixed(1));
+      if (next <= 1) {
+        setZoomOrigin({ x: 50, y: 50 });
+        setMapPan({ x: 0, y: 0 });
+      } else {
+        setMapPan(p => clampPan(next, p.x, p.y));
+      }
+      return next;
+    });
   };
   const handleTheaterChange = (nextTheater: AsiaTheater) => {
     setSelectedTheater(nextTheater);
     const viewport = getTheaterZoomViewport(nextTheater, CITIES);
     setMapZoom(viewport.scale);
     setZoomOrigin(viewport.origin);
+    setMapPan({ x: 0, y: 0 });
   };
   const handleMapZoomDblClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (mapZoom > 1) {
@@ -810,7 +835,31 @@ export default function TacticalMap({
       x: Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100)),
       y: Math.min(100, Math.max(0, ((e.clientY - rect.top) / rect.height) * 100)),
     });
+    setMapPan({ x: 0, y: 0 });
     setMapZoom(2.5);
+  };
+  const handleMapPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (mapZoom <= 1 || e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('button, [id^="city-node-"]')) return;
+    panStartRef.current = { x: e.clientX, y: e.clientY, panX: mapPan.x, panY: mapPan.y };
+    setIsPanningMap(true);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const handleMapPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!panStartRef.current || mapZoom <= 1) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const dxPct = ((e.clientX - panStartRef.current.x) / Math.max(1, rect.width)) * 100;
+    const dyPct = ((e.clientY - panStartRef.current.y) / Math.max(1, rect.height)) * 100;
+    setMapPan(clampPan(mapZoom, panStartRef.current.panX + dxPct, panStartRef.current.panY + dyPct));
+  };
+  const handleMapPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (panStartRef.current) {
+      panStartRef.current = null;
+      setIsPanningMap(false);
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    }
   };
   const [cityOwnership, setCityOwnership] = useState<Record<string, string>>(() => 
     getScenarioDefaultOwnership(selectedScenario.id)
@@ -3374,12 +3423,27 @@ export default function TacticalMap({
             {/* Interactive SVG Canvas */}
             <div
               onDoubleClick={handleMapZoomDblClick}
-              className="relative w-full aspect-[50/31] bg-[#020617] rounded-xl border border-slate-900 overflow-hidden select-none"
+              onPointerDown={handleMapPointerDown}
+              onPointerMove={handleMapPointerMove}
+              onPointerUp={handleMapPointerUp}
+              onPointerLeave={() => {
+                setHoveredCityId(null);
+                if (panStartRef.current) {
+                  panStartRef.current = null;
+                  setIsPanningMap(false);
+                }
+              }}
+              className="relative w-full aspect-[50/31] bg-[#020617] rounded-xl border border-slate-800/80 overflow-hidden select-none shadow-[inset_0_0_40px_rgba(2,6,23,0.9)]"
             >
-              {/* Zoomable content wrapper — double-click to zoom in at point, double-click again to reset */}
+              {/* Zoomable & pannable content wrapper */}
               <div
-                className={`absolute inset-0 transition-transform duration-500 ease-out ${mapZoom === 1 ? 'cursor-zoom-in' : 'cursor-zoom-out'}`}
-                style={{ transform: `scale(${mapZoom})`, transformOrigin: `${zoomOrigin.x}% ${zoomOrigin.y}%` }}
+                className={`absolute inset-0 ${
+                  isPanningMap ? 'transition-none cursor-grabbing' : 'transition-transform duration-500 ease-out'
+                } ${mapZoom === 1 ? 'cursor-zoom-in' : isPanningMap ? 'cursor-grabbing' : 'cursor-grab'}`}
+                style={{
+                  transform: `translate(${mapPan.x}%, ${mapPan.y}%) scale(${mapZoom})`,
+                  transformOrigin: `${zoomOrigin.x}% ${zoomOrigin.y}%`,
+                }}
               >
               
               {/* Ambient map grid and continental vector geometry */}
@@ -3388,9 +3452,13 @@ export default function TacticalMap({
                   <clipPath id="campaign-land-clip">
                     <use href="#campaign-landmass" />
                   </clipPath>
+                  {/* Subtle diagonal hatch for unowned neutral lands */}
+                  <pattern id="roninHatchPattern" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                    <line x1="0" y1="0" x2="0" y2="8" stroke="#94a3b8" strokeWidth="1" opacity="0.22" />
+                  </pattern>
                   {/* Grid */}
                   <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
-                    <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" strokeWidth="0.5" opacity="0.12" />
+                    <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" strokeWidth="0.5" opacity="0.16" />
                   </pattern>
 
                   {/* Ocean Gradient */}
@@ -3469,12 +3537,56 @@ export default function TacticalMap({
                 <rect width="100%" height="100%" fill="url(#oceanGrad)" />
                 <rect width="100%" height="100%" fill="url(#grid)" />
 
+                {/* Cartographic Latitude / Longitude Graticule */}
+                <g id="map-graticule" opacity="0.22" pointerEvents="none">
+                  {[124, 248, 372, 496].map(latY => (
+                    <path
+                      key={`lat-${latY}`}
+                      d={`M 0 ${latY} Q 500 ${latY + 18} 1000 ${latY}`}
+                      fill="none"
+                      stroke="#334155"
+                      strokeWidth="0.7"
+                      strokeDasharray="4 6"
+                    />
+                  ))}
+                  {[160, 320, 480, 640, 800].map(lonX => (
+                    <line
+                      key={`lon-${lonX}`}
+                      x1={lonX}
+                      y1="0"
+                      x2={lonX}
+                      y2="620"
+                      stroke="#334155"
+                      strokeWidth="0.6"
+                      strokeDasharray="4 6"
+                    />
+                  ))}
+                </g>
+
+                {/* Shallow Coastal Shelf Halo under Eurasian Landmass */}
+                <path
+                  d="M 45 340 Q 60 280 85 240 Q 115 210 145 180 Q 165 140 230 100 Q 320 80 430 65 Q 600 55 780 50 Q 880 50 950 60 Q 970 85 940 120 Q 900 150 875 190 Q 860 220 850 250 Q 820 255 790 270 Q 770 290 805 320 Q 825 360 815 410 Q 795 440 765 470 Q 735 500 725 550 Q 720 590 695 615 Q 675 605 660 560 Q 630 500 580 460 Q 550 430 535 440 Q 515 520 485 590 Q 455 540 435 470 Q 420 440 380 425 Q 350 470 330 515 Q 300 500 280 480 Q 275 420 260 380 Q 235 370 200 380 Q 160 395 125 365 Q 75 368 45 340 Z"
+                  fill="none"
+                  stroke="#0e3152"
+                  strokeWidth="12"
+                  strokeOpacity="0.45"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M 45 340 Q 60 280 85 240 Q 115 210 145 180 Q 165 140 230 100 Q 320 80 430 65 Q 600 55 780 50 Q 880 50 950 60 Q 970 85 940 120 Q 900 150 875 190 Q 860 220 850 250 Q 820 255 790 270 Q 770 290 805 320 Q 825 360 815 410 Q 795 440 765 470 Q 735 500 725 550 Q 720 590 695 615 Q 675 605 660 560 Q 630 500 580 460 Q 550 430 535 440 Q 515 520 485 590 Q 455 540 435 470 Q 420 440 380 425 Q 350 470 330 515 Q 300 500 280 480 Q 275 420 260 380 Q 235 370 200 380 Q 160 395 125 365 Q 75 368 45 340 Z"
+                  fill="none"
+                  stroke="#1d4f7a"
+                  strokeWidth="4"
+                  strokeOpacity="0.35"
+                  strokeLinejoin="round"
+                />
+
                 {/* Eurasian Continental Landmass Silhouette */}
                 <path id="campaign-landmass"
                   d="M 45 340 Q 60 280 85 240 Q 115 210 145 180 Q 165 140 230 100 Q 320 80 430 65 Q 600 55 780 50 Q 880 50 950 60 Q 970 85 940 120 Q 900 150 875 190 Q 860 220 850 250 Q 820 255 790 270 Q 770 290 805 320 Q 825 360 815 410 Q 795 440 765 470 Q 735 500 725 550 Q 720 590 695 615 Q 675 605 660 560 Q 630 500 580 460 Q 550 430 535 440 Q 515 520 485 590 Q 455 540 435 470 Q 420 440 380 425 Q 350 470 330 515 Q 300 500 280 480 Q 275 420 260 380 Q 235 370 200 380 Q 160 395 125 365 Q 75 368 45 340 Z" 
                   fill="url(#landGrad)" 
-                  stroke="#1e293b" 
-                  strokeWidth="1.2" 
+                  stroke="#3b6080" 
+                  strokeWidth="1.25" 
                 />
 
                 <PoliticalTerritories cities={CITIES} ownership={cityOwnership} factionFilter={selectedFactionFilter} />
@@ -3558,8 +3670,68 @@ export default function TacticalMap({
                 <path d="M 498 596 Q 508 605 502 615 Q 492 610 498 596 Z" fill="#0c1a2f" stroke="#334155" strokeWidth="0.8" />
 
                 {/* Subtle core rivers (always crisp, zero text clutter) */}
-                <path d="M 645 300 Q 685 240 735 220 T 755 248 T 725 290 T 780 265 T 820 255" fill="none" stroke="url(#riverGradient)" strokeWidth="2.4" strokeLinecap="round" opacity="0.4" />
-                <path d="M 635 365 Q 675 375 700 345 T 755 352 T 805 342 T 845 330" fill="none" stroke="url(#riverGradient)" strokeWidth="2.6" strokeLinecap="round" opacity="0.4" />
+                <path d="M 645 300 Q 685 240 735 220 T 755 248 T 725 290 T 780 265 T 820 255" fill="none" stroke="url(#riverGradient)" strokeWidth="2.4" strokeLinecap="round" opacity="0.48" />
+                <path d="M 635 365 Q 675 375 700 345 T 755 352 T 805 342 T 845 330" fill="none" stroke="url(#riverGradient)" strokeWidth="2.6" strokeLinecap="round" opacity="0.48" />
+
+                {/* Subtle cartographic water body labels */}
+                <g id="map-sea-labels" className="select-none font-serif" fill="#476c8d" opacity="0.58" pointerEvents="none">
+                  <text x="195" y="362" fontSize="9.5" letterSpacing="3" textAnchor="middle">地中海</text>
+                  <text x="272" y="246" fontSize="7.5" letterSpacing="1.5" textAnchor="middle">黑海</text>
+                  <text x="348" y="254" fontSize="7.5" letterSpacing="1" textAnchor="middle">里海</text>
+                  <text x="352" y="405" fontSize="7" letterSpacing="0.5" textAnchor="middle">波斯湾</text>
+                  <text x="268" y="430" fontSize="7" letterSpacing="1" textAnchor="middle" transform="rotate(66 268 430)">红海</text>
+                  <text x="890" y="340" fontSize="9.5" letterSpacing="2.5" textAnchor="middle">东海</text>
+                  <text x="802" y="540" fontSize="9.5" letterSpacing="2.5" textAnchor="middle">南海</text>
+                  <text x="415" y="548" fontSize="11" letterSpacing="4" textAnchor="middle">印度洋</text>
+                </g>
+
+                {/* Cartographic Compass Rose */}
+                <g id="map-compass-rose" transform="translate(56, 558)" opacity="0.42" pointerEvents="none">
+                  <circle r="20" fill="none" stroke="#64748b" strokeWidth="0.8" />
+                  <circle r="15" fill="none" stroke="#475569" strokeWidth="0.5" strokeDasharray="2 2" />
+                  <polygon points="0,-18 3.2,-3 0,0 -3.2,-3" fill="#e2e8f0" />
+                  <polygon points="0,18 3.2,3 0,0 -3.2,3" fill="#475569" />
+                  <polygon points="-18,0 -3,-3 0,0 -3,3" fill="#475569" />
+                  <polygon points="18,0 3,-3 0,0 3,3" fill="#475569" />
+                  <circle r="1.8" fill="#fbbf24" />
+                  <text y="-23" textAnchor="middle" fill="#cbd5e1" fontSize="7" fontFamily="serif" fontWeight="bold">北</text>
+                </g>
+
+                {/* Strategic Neighbor Connectivity Lines for Selected City */}
+                {(() => {
+                  const selOwner = cityOwnership[selectedCity.id] || 'ronin';
+                  const neighbors = getNearbyCitiesForOrigin(selectedCity.id, CITIES);
+                  const sx = selectedCity.x * 10;
+                  const sy = selectedCity.y * 6.2;
+                  return (
+                    <g id="selected-city-routes" pointerEvents="none">
+                      {neighbors.map(nb => {
+                        const nbOwner = cityOwnership[nb.id] || 'ronin';
+                        const isHovered = hoveredCityId === nb.id;
+                        const color =
+                          nbOwner === 'ronin'
+                            ? '#34d399'
+                            : nbOwner === selOwner
+                              ? '#fbbf24'
+                              : '#fb7185';
+                        return (
+                          <line
+                            key={`route-${selectedCity.id}-${nb.id}`}
+                            x1={sx}
+                            y1={sy}
+                            x2={nb.x * 10}
+                            y2={nb.y * 6.2}
+                            stroke={color}
+                            strokeWidth={isHovered ? 2.1 : 1.15}
+                            strokeOpacity={isHovered ? 0.85 : 0.36}
+                            strokeDasharray="4 4"
+                            strokeLinecap="round"
+                          />
+                        );
+                      })}
+                    </g>
+                  );
+                })()}
 
                 {/* Topography Layer: Eurasian Mountains, Deserts, Lakes, Rivers */}
                 {showTopography && (
@@ -3991,6 +4163,8 @@ export default function TacticalMap({
                     } ${
                       isHighlighted ? 'opacity-100 scale-100' : 'opacity-35 hover:opacity-95 scale-90'
                     }`}
+                    onMouseEnter={() => setHoveredCityId(city.id)}
+                    onMouseLeave={() => setHoveredCityId(prev => (prev === city.id ? null : prev))}
                     onClick={() => {
                       onSetCurrentCity?.(city.name);
                       setMapTab('city-view');
@@ -4354,15 +4528,100 @@ export default function TacticalMap({
               
               </div>
 
-              {/* Zoom Reset Control */}
-              {mapZoom > 1 && (
+              {/* Floating City Hover Preview Card */}
+              {(() => {
+                const hoveredCity = hoveredCityId ? CITIES.find(c => c.id === hoveredCityId) : null;
+                if (!hoveredCity) return null;
+                const hOwner = cityOwnership[hoveredCity.id] || 'ronin';
+                const hFaction = FACTIONS.find(f => f.id === hOwner) || FACTIONS[FACTIONS.length - 1];
+                const hStats = cityStats[hoveredCity.id];
+                const hTroops = cityTroops[hoveredCity.id] ?? 0;
+                const hMeta = CITY_TYPE_META[hoveredCity.cityType];
+                const hSize = getCityDotMetrics(hoveredCity, hStats?.population);
+                const placeLeft = hoveredCity.x > 62;
+                return (
+                  <div
+                    id="map-city-hover-card"
+                    className={`pointer-events-none absolute top-3 ${placeLeft ? 'left-3' : 'right-3'} z-40 w-56 rounded-xl border border-slate-700/80 bg-slate-950/92 p-3 shadow-2xl backdrop-blur-md`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-slate-200 truncate">
+                        <span
+                          className="h-2 w-2 rounded-full shrink-0"
+                          style={{ backgroundColor: `var(--color-country-${hOwner}, var(--color-country-ronin))` }}
+                        />
+                        {hFaction.name}
+                      </span>
+                      <span className="shrink-0">{hMeta.label} · {hSize.sizeLabel}</span>
+                    </div>
+                    <div className="mt-1 flex items-baseline justify-between gap-2">
+                      <span className="font-serif text-sm font-bold text-slate-100">{hoveredCity.name}</span>
+                      <span className="text-[10px] text-slate-500">{hoveredCity.region}</span>
+                    </div>
+                    <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 border-t border-slate-800/80 pt-2 text-[10px] tabular-nums">
+                      <div className="flex justify-between">
+                        <dt className="text-slate-500">人口</dt>
+                        <dd className="font-mono text-slate-200">{hSize.population.toLocaleString()}</dd>
+                      </div>
+                      <div className="flex justify-between">
+                        <dt className="text-slate-500">防备</dt>
+                        <dd className="font-mono text-slate-200">{hStats?.defense ?? 70}</dd>
+                      </div>
+                      <div className="flex justify-between">
+                        <dt className="text-slate-500">驻兵</dt>
+                        <dd className="font-mono text-amber-300">{hTroops.toLocaleString()}</dd>
+                      </div>
+                      <div className="flex justify-between">
+                        <dt className="text-slate-500">粮草</dt>
+                        <dd className="font-mono text-emerald-300">{(hStats?.grain ?? 0).toLocaleString()}</dd>
+                      </div>
+                    </dl>
+                    <p className="mt-1.5 text-[9.5px] text-slate-500">点击进入城内政略与军务</p>
+                  </div>
+                );
+              })()}
+
+              {/* Corner Zoom & Pan Toolbar */}
+              <div
+                id="map-zoom-controls"
+                className="absolute bottom-2.5 right-2.5 z-30 flex items-center gap-1 rounded-lg border border-slate-800/90 bg-slate-950/85 p-1 backdrop-blur-sm"
+              >
                 <button
-                  onClick={resetMapZoom}
-                  className="absolute top-2.5 right-2.5 z-30 px-2.5 py-1 bg-slate-950/85 backdrop-blur-sm border border-amber-500/40 text-amber-400 text-[10px] font-mono font-bold rounded-lg hover:bg-slate-900 hover:border-amber-400 transition-colors cursor-pointer"
+                  id="btn-map-zoom-out"
+                  type="button"
+                  onClick={() => adjustMapZoom(-0.5)}
+                  disabled={mapZoom <= 1}
+                  aria-label="缩小地图"
+                  title="缩小地图"
+                  className="h-6 w-6 rounded text-xs font-mono font-bold text-slate-200 hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
                 >
-                  复位 ({mapZoom}×) ✕
+                  −
                 </button>
-              )}
+                <span className="min-w-[34px] text-center text-[10px] font-mono text-slate-300 tabular-nums">
+                  {mapZoom.toFixed(1)}×
+                </span>
+                <button
+                  id="btn-map-zoom-in"
+                  type="button"
+                  onClick={() => adjustMapZoom(0.5)}
+                  disabled={mapZoom >= 3}
+                  aria-label="放大地图"
+                  title="放大地图"
+                  className="h-6 w-6 rounded text-xs font-mono font-bold text-slate-200 hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                >
+                  +
+                </button>
+                {mapZoom > 1 && (
+                  <button
+                    id="btn-map-zoom-reset"
+                    type="button"
+                    onClick={resetMapZoom}
+                    className="ml-0.5 rounded border border-amber-500/40 px-2 py-0.5 text-[10px] font-mono font-bold text-amber-300 hover:bg-slate-900 hover:border-amber-400 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    复位
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 

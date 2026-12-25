@@ -50,6 +50,12 @@ const liqingzhaoPortrait = '/portraits/liqingzhao.jpg';
 const davinciPortrait = '/portraits/davinci.jpg';
 const marcopoloPortrait = '/portraits/marcopolo.jpg';
 const hypatiaPortrait = '/portraits/hypatia.jpg';
+const bregmanPortrait = '/portraits/bregman.jpg';
+const sinekPortrait = '/portraits/sinek.jpg';
+const jandaiPortrait = '/portraits/jandai.jpg';
+const terenceTaoPortrait = '/portraits/terence_tao.jpg';
+const elonMuskPortrait = '/portraits/elon_musk.jpg';
+const jensenHuangPortrait = '/portraits/jensen_huang.jpg';
 
 export const FACTIONS: Faction[] = [
   {
@@ -2196,6 +2202,228 @@ export const FAMOUS_OFFICERS: Officer[] = [
     traits: ['神算 (奇门陷阱与火计策略之成功率、杀伤力大幅增强)', '星辰启蒙 (精通天文、数学与哲学，提升城池科研与谋略稳定性)'],
     skills: ['混乱 (施展诡诈奇策瘫痪敌军，智力高者成功率更高)', '鼓舞 (振奋己方军心，恢复士气并缓解疲惫)', '治疗 (恢复重伤士兵的编制数并激发高昂士气)'],
     biography: '古罗马后期亚历山大港杰出的女数学家、天文学家与新柏拉图主义哲学家。超然于教派与王权纷争之外，在灯塔与图书馆之间传授理性与星辰之学，成为自由思想的象征。'
+  },
+  {
+    id: 'bregman',
+    name: '鲁特格尔·布雷格曼',
+    gender: 'Male',
+    styleName: '现实乌托邦 · 道德雄心',
+    englishName: 'Rutger Bregman',
+    origin: '尼德兰王国 · 乌得勒支',
+    isGlobalLeader: false,
+    factionId: 'ronin',
+    avatarStyle: {
+      portrait: bregmanPortrait,
+      hairColor: '#a16207',
+      hairStyle: 'Short Styled Hair',
+      armorColor: '#1e3a8a',
+      accessory: 'None',
+      expression: 'Warm Smiling',
+      bgGradient: 'from-slate-900 via-sky-950 to-zinc-950'
+    },
+    stats: {
+      leadership: 58,
+      force: 36,
+      intelligence: 93,
+      politics: 84,
+      charisma: 92
+    },
+    traits: [
+      '人性本善 (坚信合作与信任胜过犬儒，提升民心、士气与盟友羁绊)',
+      '现实乌托邦 (以史实与数据论证社会革新，提升城池商业与长期内政收益)',
+      '道德雄心 (号召天下英才投身于重大事业，招募与说服成功率提升)'
+    ],
+    skills: [
+      '鼓舞 (以理想与信任号召全军，恢复士气并缓解疲惫)',
+      '挑衅 (在达沃斯般的辩坛直言不讳，令傲慢对手失态露出破绽)',
+      '治疗 (抚慰创伤、重建信任，恢复重伤士兵编制并稳定军心)'
+    ],
+    biography: '尼德兰历史学家、记者与畅销书作家，1988年生于雷内瑟，毕业于乌得勒支大学。著有《现实主义者的乌托邦》《人性》《道德雄心》等名作，倡导全民基本收入与基于信任的人类合作史观。曾于2019年达沃斯论坛当面质问亿万富豪依法纳税而震动全球舆论，后联合创立“道德雄心学院”，超然于党派之外以思想推动社会革新。'
+  },
+  {
+    id: 'sinek',
+    name: '西蒙·斯涅克',
+    gender: 'Male',
+    styleName: '黄金圈 · 无限博弈',
+    englishName: 'Simon Sinek',
+    origin: '英美思想界 · 纽约',
+    isGlobalLeader: false,
+    factionId: 'ronin',
+    avatarStyle: {
+      portrait: sinekPortrait,
+      hairColor: '#1e293b',
+      hairStyle: 'Short Styled Hair',
+      armorColor: '#334155',
+      accessory: 'Eyeglasses',
+      expression: 'Warm Smiling',
+      bgGradient: 'from-slate-900 via-sky-950 to-slate-950'
+    },
+    stats: {
+      leadership: 74,
+      force: 32,
+      intelligence: 90,
+      politics: 82,
+      charisma: 95
+    },
+    traits: [
+      '黄金圈法则 (以“为什么”凝聚人心，全军士气与忠诚稳步提升)',
+      '领袖殿后 (护持部属、同甘共苦，守城与团队协同增益显著)',
+      '无限博弈 (着眼长期使命而非短期得失，外交信用与持续发展增强)'
+    ],
+    skills: [
+      '鼓舞 (以愿景与信任号召全军，恢复士气并缓解疲惫)',
+      '治疗 (巩固团队安全感，恢复重伤士兵编制并稳定军心)',
+      '挑衅 (犀利点破对手短视格局，动摇敌军斗志)'
+    ],
+    biography: '英裔美籍作家与演讲家，以《从“为什么”开始》《最后吃，才是真领导》《无限的游戏》等著作享誉全球。其“黄金圈”理论与信任型领导力理念深刻影响现代组织与团队文化，倡导领袖以共同信念与长期视野鼓舞他人。'
+  },
+  {
+    id: 'jandai',
+    name: '乔·占代',
+    gender: 'Male',
+    styleName: '奔奔农园 · 简单生活',
+    englishName: 'Jon Jandai',
+    origin: '暹罗清迈 · 奔奔农园',
+    isGlobalLeader: false,
+    factionId: 'ronin',
+    avatarStyle: {
+      portrait: jandaiPortrait,
+      hairColor: '#475569',
+      hairStyle: 'Short Graying Hair',
+      armorColor: '#1e3a5f',
+      accessory: 'None',
+      expression: 'Warm Smiling',
+      bgGradient: 'from-stone-900 via-emerald-950 to-amber-950'
+    },
+    stats: {
+      leadership: 54,
+      force: 48,
+      intelligence: 82,
+      politics: 72,
+      charisma: 91
+    },
+    traits: [
+      '土屋筑城 (就地取材低成本构筑屋舍与工事，城防与修缮耗费骤减)',
+      '百种留种 (保存原生谷种与生态农法，城池粮产稳定且抗灾能力大增)',
+      '化繁为简 (破除虚耗与焦虑，民众满意度与治安长期高涨)'
+    ],
+    skills: [
+      '治疗 (回归自然疗愈人心，恢复士气与兵员状态)',
+      '坚守 (筑起朴实坚固的土垒防线，抵御强敌围困)',
+      '鼓舞 (以平和笑容与自足哲学消解全军疲惫)'
+    ],
+    biography: '泰国农民、自然建筑倡导者与社会活动家，生于泰国东北部益梭通府，后于清迈以北联合创立“奔奔自给自足中心”（Pun Pun）。他辞去曼谷繁重生活重返乡野，以廉价泥砖建屋并保存上千种本土种子，因TEDx演讲《生活本简单，为何自寻烦恼》而感动全球千万观众。'
+  },
+  {
+    id: 'terence_tao',
+    name: '陶哲轩',
+    gender: 'Male',
+    styleName: '数学莫扎特 · 菲尔兹奖得主',
+    englishName: 'Terence Tao',
+    origin: '澳大利亚 · 洛杉矶',
+    isGlobalLeader: false,
+    factionId: 'ronin',
+    avatarStyle: {
+      portrait: terenceTaoPortrait,
+      hairColor: '#0f172a',
+      hairStyle: 'Short Neat Hair',
+      armorColor: '#1e293b',
+      accessory: 'None',
+      expression: 'Brilliant Calm',
+      bgGradient: 'from-indigo-950 via-slate-900 to-teal-950'
+    },
+    stats: {
+      leadership: 56,
+      force: 30,
+      intelligence: 100,
+      politics: 74,
+      charisma: 86
+    },
+    traits: [
+      '神算 (奇门陷阱与火计策略之成功率、杀伤力大幅增强)',
+      '数论宗师 (洞悉复杂系统底层规律，谋略识破率与城池科研效率登峰造极)',
+      '众智协作 (主持跨领域开放合作，与高智将领协同时获得额外加成)'
+    ],
+    skills: [
+      '混乱 (以精密逻辑布局瓦解敌军阵势与指挥链)',
+      '鼓舞 (以理性明澈的洞察稳定全军秩序)',
+      '火计 (精确测算风势与时机，发动精准奇袭)'
+    ],
+    biography: '澳籍华裔数学家、加州大学洛杉矶分校教授，2006年菲尔兹奖得主，被誉为“数学界的莫扎特”。24岁便获任UCLA正教授，研究横跨调和分析、偏微分方程、组合数学与素数理论，并与格林共同证明“格林-陶定理”，以谦逊好学与开放协作精神引领当代数学界。'
+  },
+  {
+    id: 'elon_musk',
+    name: '埃隆·马斯克',
+    gender: 'Male',
+    styleName: '星舰远行 · 第一性原理',
+    englishName: 'Elon Musk',
+    origin: '南非与北美 · 德克萨斯',
+    isGlobalLeader: false,
+    factionId: 'ronin',
+    avatarStyle: {
+      portrait: elonMuskPortrait,
+      hairColor: '#1c1917',
+      hairStyle: 'Short Swept Hair',
+      armorColor: '#09090b',
+      accessory: 'None',
+      expression: 'Focused Intense',
+      bgGradient: 'from-zinc-950 via-slate-900 to-indigo-950'
+    },
+    stats: {
+      leadership: 78,
+      force: 44,
+      intelligence: 96,
+      politics: 70,
+      charisma: 89
+    },
+    traits: [
+      '第一性原理 (拆解本质重构方案，工程、器械与科技突破速度倍增)',
+      '星舰工匠 (极速推进高风险大工程，远程与突袭火力显著提升)',
+      '狂飙突进 (行事果断激进，行动效率极高但偶尔触发舆论波澜)'
+    ],
+    skills: [
+      '奇袭 (以颠覆性机动方案直插敌阵核心)',
+      '火计 (重型推进火焰般的雷霆火力席卷目标区域)',
+      '挑衅 (直言锋利震撼全场，迫使对手仓促应对)'
+    ],
+    biography: '企业家与工程师，SpaceX、特斯拉等公司之掌舵人，亦涉足人工智能与脑机接口等前沿领域。以“第一性原理”思维与极高工程执行力推动可回收火箭、电动车普及与星际航行构想，虽常置身舆论风暴眼，仍深刻重塑当代科技与产业格局。'
+  },
+  {
+    id: 'jensen_huang',
+    name: '黄仁勋',
+    gender: 'Male',
+    styleName: '算力之王 · 黑衣皮夹克',
+    englishName: 'Jensen Huang',
+    origin: '台湾与硅谷 · 圣克拉拉',
+    isGlobalLeader: false,
+    factionId: 'ronin',
+    avatarStyle: {
+      portrait: jensenHuangPortrait,
+      hairColor: '#94a3b8',
+      hairStyle: 'Short Swept Hair',
+      armorColor: '#14532d',
+      accessory: 'Eyeglasses',
+      expression: 'Warm Smiling',
+      bgGradient: 'from-emerald-950 via-zinc-950 to-slate-950'
+    },
+    stats: {
+      leadership: 82,
+      force: 38,
+      intelligence: 97,
+      politics: 76,
+      charisma: 93
+    },
+    traits: [
+      '加速计算 (并行架构与科技突破速度成倍提升，内政科研大幅领先)',
+      '皮衣布道 (以远见与热忱凝聚天下英才，商业收益与招募魅力显著增强)',
+      '全栈护城河 (长期深耕核心技术生态，稳健经营且城防体系难以撼动)'
+    ],
+    skills: [
+      '鼓舞 (以“买得越多省得越多”之豪气点燃全军斗志与士气)',
+      '混乱 (以指数级算力推演精准击溃敌方阵势与调度)',
+      '坚守 (筑起软硬件生态铁壁，从容抵御各方挑战)'
+    ],
+    biography: '美籍台裔企业家与工程师，英伟达（NVIDIA）联合创始人兼首席执行官。自1993年创业以来，他带领团队开创GPU加速计算与CUDA生态，将人工智能浪潮推向全球时代中心。常以标志性黑衣皮夹克登台演讲，兼具工程远见与极强长期执行力，超然于党派之外塑造全球科技版图。'
   }
 ];
 
@@ -2338,7 +2566,31 @@ export const FAMOUS_RELATIONSHIPS: RelationshipRelation[] = [
   { fromOfficerId: 'davinci', toOfficerId: 'caesar', type: 'Trust' },
   { fromOfficerId: 'marcopolo', toOfficerId: 'banchao', type: 'Trust' },
   { fromOfficerId: 'hypatia', toOfficerId: 'einstein', type: 'Confidant' },
-  { fromOfficerId: 'hypatia', toOfficerId: 'marcus_aurelius', type: 'Trust' }
+  { fromOfficerId: 'hypatia', toOfficerId: 'marcus_aurelius', type: 'Trust' },
+  { fromOfficerId: 'bregman', toOfficerId: 'einstein', type: 'Trust' },
+  { fromOfficerId: 'bregman', toOfficerId: 'guterres', type: 'Confidant' },
+  { fromOfficerId: 'bregman', toOfficerId: 'jetten', type: 'Trust' },
+  { fromOfficerId: 'bregman', toOfficerId: 'dufu', type: 'Confidant' },
+  { fromOfficerId: 'bregman', toOfficerId: 'trump', type: 'Rival' },
+  { fromOfficerId: 'sinek', toOfficerId: 'bregman', type: 'Trust' },
+  { fromOfficerId: 'sinek', toOfficerId: 'guterres', type: 'Confidant' },
+  { fromOfficerId: 'sinek', toOfficerId: 'liubei', type: 'Trust' },
+  { fromOfficerId: 'jandai', toOfficerId: 'bregman', type: 'Confidant' },
+  { fromOfficerId: 'jandai', toOfficerId: 'sushi', type: 'Trust' },
+  { fromOfficerId: 'jandai', toOfficerId: 'elon_musk', type: 'Rival' },
+  { fromOfficerId: 'terence_tao', toOfficerId: 'einstein', type: 'Confidant' },
+  { fromOfficerId: 'terence_tao', toOfficerId: 'hypatia', type: 'Trust' },
+  { fromOfficerId: 'terence_tao', toOfficerId: 'zhugeliang', type: 'Trust' },
+  { fromOfficerId: 'elon_musk', toOfficerId: 'davinci', type: 'Trust' },
+  { fromOfficerId: 'elon_musk', toOfficerId: 'einstein', type: 'Confidant' },
+  { fromOfficerId: 'elon_musk', toOfficerId: 'trump', type: 'Rival' },
+  { fromOfficerId: 'elon_musk', toOfficerId: 'bregman', type: 'Rival' },
+  { fromOfficerId: 'elon_musk', toOfficerId: 'jandai', type: 'Rival' },
+  { fromOfficerId: 'jensen_huang', toOfficerId: 'elon_musk', type: 'Confidant' },
+  { fromOfficerId: 'jensen_huang', toOfficerId: 'terence_tao', type: 'Trust' },
+  { fromOfficerId: 'jensen_huang', toOfficerId: 'einstein', type: 'Trust' },
+  { fromOfficerId: 'jensen_huang', toOfficerId: 'davinci', type: 'Trust' },
+  { fromOfficerId: 'jensen_huang', toOfficerId: 'sinek', type: 'Trust' }
 ];
 
 export const SCENARIOS: CampaignScenario[] = [

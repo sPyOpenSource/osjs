@@ -1290,13 +1290,17 @@ describe('Expanded FAMOUS_OFFICERS & FAMOUS_RELATIONSHIPS', () => {
       'zhangfei', 'zhaoyun', 'machao', 'simayi', 'zhangliao',
       'sunce', 'luxun', 'yuanshao', 'churchill', 'justinian',
       'saladin', 'banchao',
-      'dufu', 'sushi', 'liqingzhao', 'davinci', 'marcopolo', 'hypatia',
+      'dufu', 'sushi', 'liqingzhao', 'davinci', 'marcopolo', 'hypatia', 'bregman',
+      'sinek', 'jandai', 'terence_tao', 'elon_musk', 'jensen_huang',
     ];
     for (const newId of expectedNewIds) {
       assert.ok(ids.includes(newId), `expected ${newId} in FAMOUS_OFFICERS`);
     }
 
-    const roninIds = ['libai', 'banchao', 'dufu', 'sushi', 'liqingzhao', 'davinci', 'marcopolo', 'hypatia'];
+    const roninIds = [
+      'libai', 'banchao', 'dufu', 'sushi', 'liqingzhao', 'davinci', 'marcopolo', 'hypatia',
+      'bregman', 'sinek', 'jandai', 'terence_tao', 'elon_musk', 'jensen_huang',
+    ];
     for (const roninId of roninIds) {
       const officer = FAMOUS_OFFICERS.find(o => o.id === roninId);
       assert.equal(officer?.factionId, 'ronin', `expected ${roninId} to be non-political (ronin)`);

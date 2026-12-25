@@ -1,7 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { Car, Track, AIDriver, SectorTime, RaceTelemetry } from "../types";
-import { Play, Pause, RotateCcw, Volume2, VolumeX, Eye, Radio, Award, Compass, Sparkles } from "lucide-react";
+import { INITIAL_CARS } from "../data";
+import { buildCarModel, BuiltCarModel } from "../utils/carModelBuilder";
+import { buildRealisticTrack } from "../utils/trackBuilder";
+import {
+  CollisionFXManager,
+  CarImpactSpring,
+  createImpactSpring,
+  triggerImpactImpulse,
+  stepImpactSpring,
+} from "../utils/collisionEffects";
+import { Play, Pause, RotateCcw, Volume2, VolumeX, Eye, Radio, Award, Compass, Sparkles, Rocket, Zap } from "lucide-react";
 
 interface RaceCanvasProps {
   currentCar: Car;
@@ -20,7 +31,11 @@ const KEYS = {
   HANDBRAKE: ["Space", " "],
   SHIFT_UP: ["ShiftLeft", "ShiftRight", "Shift"],
   SHIFT_DOWN: ["ControlLeft", "ControlRight", "Control", "KeyX"],
-  CAMERA: ["KeyC", "c"]
+  CAMERA: ["KeyC", "c"],
+  FLIGHT: ["KeyF", "f", "F"],
+  ASCEND: ["KeyE", "e", "E", "PageUp"],
+  DESCEND: ["KeyQ", "q", "Q", "PageDown"],
+  REJOIN: ["KeyR", "r", "R"]
 };
 
 // Simple pseudo-3D segment structure
@@ -38,6 +53,121 @@ interface RoadSegment {
   };
 }
 
+function createTrackSegments(track: Track, segmentLength: number): RoadSegment[] {
+  const segments: RoadSegment[] = [];
+  const complexity = track.turnComplexity;
+  
+  for (let i = 0; i < track.segmentCount; i++) {
+    let curve = 0;
+    let pitch = 0;
+    
+    if (track.id === "spa") {
+      if (i > 250 && i < 350) { curve = -1.2 * complexity; pitch = 85; }
+      else if (i >= 350 && i < 450) { curve = 1.4 * complexity; pitch = -35; }
+      else if (i > 600 && i < 800) curve = 0.4 * complexity;
+      else if (i > 1200 && i < 1400) curve = -1.8 * complexity;
+      else if (i > 2000 && i < 2200) curve = -2.2 * complexity;
+      else if (i > 3200 && i < 3400) curve = 1.6 * complexity;
+      else if (i > 3800 && i < 4100) curve = -0.5 * complexity;
+    } else if (track.id === "monza") {
+      if (i > 400 && i < 460) curve = 3.5 * complexity;
+      else if (i >= 460 && i < 520) curve = -3.5 * complexity;
+      else if (i > 800 && i < 1100) curve = 0.5 * complexity;
+      else if (i > 1500 && i < 1620) curve = -2.5 * complexity;
+      else if (i > 2100 && i < 2400) curve = 1.2 * complexity;
+      else if (i > 2700 && i < 3000) curve = 2.4 * complexity;
+    } else if (track.id === "silverstone") {
+      if (i > 200 && i < 400) curve = 1.8 * complexity;
+      else if (i > 600 && i < 750) curve = -2.2 * complexity;
+      else if (i >= 750 && i < 900) curve = 2.4 * complexity;
+      else if (i >= 900 && i < 1050) curve = -1.5 * complexity;
+      else if (i > 1600 && i < 1920) curve = 1.2 * complexity;
+      else if (i > 2500 && i < 2800) curve = 2.0 * complexity;
+    } else if (track.id === "bathurst") {
+      if (i > 300 && i < 1000) { pitch = 140; curve = 0.8 * complexity; }
+      if (i > 1000 && i < 1300) { curve = -3.0 * complexity; pitch = -20; }
+      if (i > 1300 && i < 2000) { curve = 3.5 * complexity; pitch = -80; }
+      if (i > 2400 && i < 3300) { curve = 0.2; pitch = 0; }
+      if (i > 3500 && i < 3700) curve = 2.2 * complexity;
+    } else {
+      // Smooth sinusoidal Suzuka S-Curves instead of abrupt square-wave flips
+      if (i > 150 && i < 450) curve = Math.sin(((i - 150) / 300) * Math.PI * 5) * 1.65 * complexity;
+      else if (i > 800 && i < 1100) curve = -2.0 * complexity;
+      else if (i > 1700 && i < 1900) curve = 2.3 * complexity;
+      else if (i > 2500 && i < 2800) curve = -1.6 * complexity;
+      else if (i > 3200 && i < 3400) curve = 3.0 * complexity;
+    }
+
+    let sprite: RoadSegment["sprite"] = undefined;
+    if (i % 70 === 0 && i > 30) {
+      const side = i % 140 === 0 ? -1.8 : 1.8;
+      const sponsors = ["Rolex", "Pirelli", "Tag Heuer", "Ferrari", "Porsche", "Mobil1", "Michelin", "RedBull"];
+      sprite = {
+        type: "billboard",
+        name: sponsors[Math.floor((i / 70) % sponsors.length)],
+        offsetX: side,
+        color: (i / 70) % 2 === 0 ? "#111" : "#fff"
+      };
+    } else if (i % 150 === 20) {
+      sprite = {
+        type: "tree",
+        name: i % 2 === 0 ? "Pine Tree" : "Oak Tree",
+        offsetX: i % 300 === 0 ? -2.2 : 2.2
+      };
+    } else if (i % 300 === 180) {
+      sprite = {
+        type: "grandstand",
+        name: "Main Grandstand",
+        offsetX: -2.8,
+        color: "#0f172a"
+      };
+    }
+
+    segments.push({
+      index: i,
+      p1: { x: 0, y: 0, z: i * segmentLength, screenX: 0, screenY: 0, screenW: 0 },
+      p2: { x: 0, y: 0, z: (i + 1) * segmentLength, screenX: 0, screenY: 0, screenW: 0 },
+      curve,
+      pitch,
+      sprite
+    });
+  }
+
+  // Multi-pass circular box smoothing creates real clothoid/Euler-spiral easements
+  // into/out of every corner, chicane, hill crest, and the start/finish lap seam.
+  const n = segments.length;
+  const smoothCircular = (values: number[], radius: number, passes: number) => {
+    let curr = values.slice();
+    let next = new Array<number>(n);
+    const inv = 1 / (radius * 2 + 1);
+    for (let p = 0; p < passes; p++) {
+      let runningSum = 0;
+      for (let k = -radius; k <= radius; k++) {
+        runningSum += curr[(k + n) % n];
+      }
+      for (let i = 0; i < n; i++) {
+        next[i] = runningSum * inv;
+        const removeIdx = (i - radius + n) % n;
+        const addIdx = (i + radius + 1) % n;
+        runningSum += curr[addIdx] - curr[removeIdx];
+      }
+      const tmp = curr;
+      curr = next;
+      next = tmp;
+    }
+    return curr;
+  };
+
+  const smoothCurves = smoothCircular(segments.map((s) => s.curve), 18, 4);
+  const smoothPitches = smoothCircular(segments.map((s) => s.pitch), 24, 4);
+  for (let i = 0; i < n; i++) {
+    segments[i].curve = smoothCurves[i];
+    segments[i].pitch = smoothPitches[i];
+  }
+
+  return segments;
+}
+
 export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRaceFinished, onExit }: RaceCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -50,12 +180,35 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [transmissionMode, setTransmissionMode] = useState<"Auto" | "Manual">("Auto");
   
+  // VTOL Flight Mode for Tesla / Flying Cars & Vehicle Dynamics (starts grounded on track)
+  const [isFlightMode, setIsFlightMode] = useState<boolean>(false);
+  const isFlightModeRef = useRef<boolean>(false);
+  const flightAltitudeRef = useRef<number>(0);
+  const targetFlightAltitudeRef = useRef<number>(0);
+  const carYawAngleRef = useRef<number>(0);
+  const isRejoiningTrackRef = useRef<boolean>(false);
+  const [isOffTrack, setIsOffTrack] = useState<boolean>(false);
+  const [flightAltDisplay, setFlightAltDisplay] = useState<number>(0);
+  const threeTeslaThrusterPlumesRef = useRef<THREE.Mesh[]>([]);
+  const threeTeslaCanardsRef = useRef<THREE.Mesh[]>([]);
+  const threeTeslaAuraRef = useRef<THREE.Mesh | null>(null);
+  const threePlayerShadowRef = useRef<THREE.Mesh | null>(null);
+
+  useEffect(() => {
+    setIsFlightMode(false);
+    isFlightModeRef.current = false;
+    flightAltitudeRef.current = 0;
+    targetFlightAltitudeRef.current = 0;
+    setFlightAltDisplay(0);
+  }, [currentCar]);
+
   // Race statistics
   const [racePosition, setRacePosition] = useState<number>(5);
   const [currentSector, setCurrentSector] = useState<1 | 2 | 3>(1);
   const [sectorTimes, setSectorTimes] = useState<SectorTime>({ sector1: null, sector2: null, sector3: null });
   const [liveLeaderboard, setLiveLeaderboard] = useState<Array<{ name: string; carName: string; progress: number; distanceLeft: number; finished: boolean }>>([]);
   const [speedRecord, setSpeedRecord] = useState<number>(0);
+  const speedRecordRef = useRef<number>(0);
   
   // Audio state
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -97,7 +250,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
   
   // Track geometry and dynamic scrolling values
   const segmentsRef = useRef<RoadSegment[]>([]);
-  const roadWidth = 2000;
+  const roadWidth = 1333;
   const segmentLength = 200; // spacing between nodes
   const cameraHeight = 850;
   const drawDistance = 250; // visible segments ahead
@@ -128,7 +281,29 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     age: number;
     maxAge: number;
   }[]>([]);
+  const collisionFXRef = useRef<CollisionFXManager | null>(null);
+  const playerImpactRef = useRef<CarImpactSpring>(createImpactSpring());
+  const aiImpactsRef = useRef<CarImpactSpring[]>([
+    createImpactSpring(),
+    createImpactSpring(),
+    createImpactSpring(),
+    createImpactSpring(),
+    createImpactSpring(),
+  ]);
+  const cameraJoltRef = useRef<number>(0);
+  const cameraFovPunchRef = useRef<number>(0);
+  const cameraLookTargetRef = useRef<THREE.Vector3 | null>(null);
+  const impactFlashOpacityRef = useRef<number>(0);
+  const impactFlashElRef = useRef<HTMLDivElement | null>(null);
+  const lastBarrierScrapeRef = useRef<number>(0);
   const lastClashTimeRef = useRef<number>(0);
+
+  // Cockpit view steering wheel & telemetry refs
+  const steeringWheelRef = useRef<HTMLDivElement | null>(null);
+  const steerAngleRef = useRef<number>(0);
+  const wheelGearRef = useRef<HTMLSpanElement | null>(null);
+  const wheelSpeedRef = useRef<HTMLSpanElement | null>(null);
+  const wheelRpmRef = useRef<HTMLSpanElement | null>(null);
 
   // Setup decoupled WebGL three.js context independently of frequent timing updates
   useEffect(() => {
@@ -151,13 +326,27 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
 
     const w = containerRef.current?.clientWidth || 1200;
     const h = containerRef.current?.clientHeight || 800;
-    
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
-    renderer.setSize(w, h, false);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap; // Stunning smooth shadows
-    threeRendererRef.current = renderer;
+
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        alpha: false,
+        powerPreference: "high-performance",
+      });
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.12;
+      renderer.setSize(w, h, false);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap; // Stunning smooth shadows
+      threeRendererRef.current = renderer;
+    } catch (err) {
+      console.warn("WebGLRenderer initialization failed in RaceCanvas:", err);
+      return;
+    }
 
     const handleResize = () => {
       const pCanvas = canvasRef.current;
@@ -288,10 +477,18 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     scene.add(skyGroup);
     threeSkyGroupRef.current = skyGroup;
     
-    // Ambient and directional race sunlamps
-    const ambientLight = new THREE.AmbientLight("#f1f5f9", 0.85); // Bright natural ambient
-    scene.add(ambientLight);
-    
+    // Procedural studio environment reflections so car clearcoat paint & alloy rims shine brightly
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
+    scene.environment = envRT.texture;
+    roomEnv.dispose();
+    pmremGenerator.dispose();
+
+    // Warm/cool outdoor racing daylight rig
+    const hemiLight = new THREE.HemisphereLight(daySkyStart, "#334155", 0.95);
+    scene.add(hemiLight);
+
     const sunLight = new THREE.DirectionalLight("#fffbeb", 2.6); // Intense warm golden sunlight
     sunLight.position.set(2000, 4500, 1000);
     sunLight.castShadow = true;
@@ -313,542 +510,192 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     spotLight.position.set(-1500, 2000, -500);
     scene.add(spotLight);
     
-    // Construct 3D spline centerline representation from currentTrack geometry math!
-    const segments = segmentsRef.current;
+    // Construct 3D spline centerline representation from currentTrack geometry math
+    const segments = createTrackSegments(currentTrack, segmentLength);
+    segmentsRef.current = segments;
+
     const points: THREE.Vector3[] = [];
-    let cx = 0;
-    let cy = 0;
+    
+    // Pass 1: raw horizontal and vertical centerline coordinates accumulation starting at 0
+    let rawCx = 0;
+    let rawCy = 0;
+    const rawCoords: { x: number; y: number }[] = [];
+    rawCoords.push({ x: 0, y: 0 });
+
+    for (let i = 1; i < segments.length; i++) {
+      rawCx += segments[i - 1].curve * 17;
+      rawCy += (segments[i - 1].pitch || 0) * 0.15;
+      rawCoords.push({ x: rawCx, y: rawCy });
+    }
+
+    // Total accumulated deviation to linearly correct across track segments to close the loop
+    const totalCxErr = rawCx + segments[segments.length - 1].curve * 17;
+    const totalCyErr = rawCy + (segments[segments.length - 1].pitch || 0) * 0.15;
+
+    // Pass 2: apply linear error correction so track starts and ends exactly at (0,0)
     for (let i = 0; i < segments.length; i++) {
-      cx += segments[i].curve * 17;
-      cy += (segments[i].pitch || 0) * 0.15;
-      points.push(new THREE.Vector3(cx, cy, i * segmentLength));
+      const correctionRatio = i / segments.length;
+      const correctedX = rawCoords[i].x - totalCxErr * correctionRatio;
+      const correctedY = rawCoords[i].y - totalCyErr * correctionRatio;
+      points.push(new THREE.Vector3(correctedX, correctedY, i * segmentLength));
+    }
+
+    // Pass 3: circular Laplacian smoothing over X/Y centerline so corner entries, crests & lap wrap seam are silky smooth
+    const len = segments.length;
+    for (let pass = 0; pass < 3; pass++) {
+      const prevX = points.map((p) => p.x);
+      const prevY = points.map((p) => p.y);
+      for (let i = 0; i < len; i++) {
+        const iM = (i - 1 + len) % len;
+        const iP = (i + 1) % len;
+        points[i].x = prevX[iM] * 0.25 + prevX[i] * 0.5 + prevX[iP] * 0.25;
+        points[i].y = prevY[iM] * 0.25 + prevY[i] * 0.5 + prevY[iP] * 0.25;
+      }
+    }
+    // Re-anchor start/finish cleanly at (0, 0)
+    const originX = points[0].x;
+    const originY = points[0].y;
+    for (let i = 0; i < len; i++) {
+      points[i].x -= originX;
+      points[i].y -= originY;
     }
     threePointsRef.current = points;
-    
-    // Form the road and grass lawn ground meshes procedurally
-    const roadGroup = new THREE.Group();
-    const roadGeom = new THREE.PlaneGeometry(roadWidth * 2.3, segmentLength + 4);
-    roadGeom.rotateX(-Math.PI / 2); // Horizontal alignment
-    
-    const tarmacMat = new THREE.MeshStandardMaterial({
-      color: "#1d232e",
-      roughness: 0.8,
-      metalness: 0.15
-    });
 
-    // Mowed lawn grass ground geometries and alternating bi-color lawn materials
-    const fieldGeom = new THREE.PlaneGeometry(42000, segmentLength + 6);
-    fieldGeom.rotateX(-Math.PI / 2);
-
-    const grassLawnMatA = new THREE.MeshStandardMaterial({
-      color: "#166534", // Dark forest green turf stripe
-      roughness: 0.95,
-      metalness: 0.05
-    });
-    const grassLawnMatB = new THREE.MeshStandardMaterial({
-      color: "#15803d", // Soft bright emerald green turf stripe
-      roughness: 0.95,
-      metalness: 0.05
-    });
-
-    const barrierMat = new THREE.MeshStandardMaterial({
-      color: "#94a3b8", // Galvanized steel grey
-      roughness: 0.28,
-      metalness: 0.85
-    });
-
-    // High fidelity 3D grass blade/tuft shape
-    const grassTuftGeom = new THREE.ConeGeometry(10, 90, 3);
-    grassTuftGeom.translate(0, 45, 0); // align bottom base with layout plane
-    const grassTuftMat = new THREE.MeshStandardMaterial({
-      color: "#22c55e", // Light-vibrant grass green highlights
-      roughness: 0.9,
-      metalness: 0.02
-    });
-    
-    const curbPGeom = new THREE.PlaneGeometry(roadWidth * 0.15, segmentLength + 4);
-    curbPGeom.rotateX(-Math.PI / 2);
-    
-    const curbSGeom = new THREE.PlaneGeometry(roadWidth * 0.15, segmentLength + 4);
-    curbSGeom.rotateX(-Math.PI / 2);
-    
-    const curbPMat = new THREE.MeshStandardMaterial({ color: currentTrack.curbColorPrimary, roughness: 0.95 });
-    const curbSMat = new THREE.MeshStandardMaterial({ color: currentTrack.curbColorSecondary, roughness: 0.95 });
-    
-    for (let i = 0; i < segments.length; i++) {
-      const p1 = points[i];
-      const p2 = points[(i + 1) % segments.length];
-      if (!p1 || !p2) continue;
-      const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
+    // Helper to fetch any track coordinate (including wrap-arounds) as a continuous spiral/loop path
+    const getTrackPoint = (idx: number): THREE.Vector3 => {
+      let wrappedIdx = idx % len;
+      if (wrappedIdx < 0) wrappedIdx += len;
       
-      const plate = new THREE.Mesh(roadGeom, tarmacMat);
-      plate.position.copy(mid);
-      plate.lookAt(p2);
-      plate.receiveShadow = true;
-      roadGroup.add(plate);
-
-      // 1. Procedural high-performance mowing strip lawn ground plate
-      const isMowedDark = Math.floor(i / 5) % 2 === 0;
-      const lawnMat = isMowedDark ? grassLawnMatA : grassLawnMatB;
-      const lawnPlate = new THREE.Mesh(fieldGeom, lawnMat);
-      lawnPlate.position.copy(mid).y -= 1.8; // Set slightly below tarmac to prevent screen flickering
-      lawnPlate.lookAt(p2);
-      lawnPlate.receiveShadow = true;
-      roadGroup.add(lawnPlate);
+      const basePoint = points[wrappedIdx];
+      const lapOffset = Math.floor(idx / len);
       
-      const isDark = Math.floor(i / 3) % 2 === 0;
-      const curbMat = isDark ? curbPMat : curbSMat;
-      
-      const dir = new THREE.Vector3().subVectors(p2, p1).normalize();
-      const right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize();
-      
-      const lC = new THREE.Mesh(curbPGeom, curbMat);
-      lC.position.copy(mid).addScaledVector(right, -roadWidth * 1.15);
-      lC.lookAt(p2);
-      lC.receiveShadow = true;
-      roadGroup.add(lC);
-      
-      const rC = new THREE.Mesh(curbSGeom, curbMat);
-      rC.position.copy(mid).addScaledVector(right, roadWidth * 1.15);
-      rC.lookAt(p2);
-      rC.receiveShadow = true;
-      roadGroup.add(rC);
-
-      // 2. Spawn 3D structural grass tufts beside the curbs for realism
-      if (i % 3 === 0) {
-        // Left grass tuft
-        const grassL = new THREE.Mesh(grassTuftGeom, grassTuftMat);
-        const lOffset = -(roadWidth * (1.24 + Math.random() * 0.44));
-        grassL.position.copy(mid).addScaledVector(right, lOffset).y -= 1.0;
-        const scaleL = 0.5 + Math.random() * 0.85;
-        grassL.scale.set(scaleL, scaleL * 1.25, scaleL);
-        grassL.rotateY(Math.random() * Math.PI);
-        grassL.castShadow = true;
-        grassL.receiveShadow = true;
-        roadGroup.add(grassL);
-        
-        // Right grass tuft
-        const grassR = new THREE.Mesh(grassTuftGeom, grassTuftMat);
-        const rOffset = roadWidth * (1.24 + Math.random() * 0.44);
-        grassR.position.copy(mid).addScaledVector(right, rOffset).y -= 1.0;
-        const scaleR = 0.5 + Math.random() * 0.85;
-        grassR.scale.set(scaleR, scaleR * 1.25, scaleR);
-        grassR.rotateY(Math.random() * Math.PI);
-        grassR.castShadow = true;
-        grassR.receiveShadow = true;
-        roadGroup.add(grassR);
+      if (lapOffset === 0) {
+        return basePoint;
+      } else {
+        const offsetPoint = basePoint.clone();
+        offsetPoint.z += lapOffset * len * segmentLength;
+        return offsetPoint;
       }
-
-      // 3. FIA Safety Barriers (Steel guard rails and colorful TechPro blocks on sharp turns)
-      if (i % 2 === 0) {
-        // Left safety railing
-        const lRailing = new THREE.Mesh(new THREE.BoxGeometry(12, 36, segmentLength * 2 + 8), barrierMat);
-        lRailing.position.copy(mid).addScaledVector(right, -roadWidth * 1.35).y += 18;
-        lRailing.lookAt(p2);
-        lRailing.castShadow = true;
-        lRailing.receiveShadow = true;
-        roadGroup.add(lRailing);
-
-        // Right safety railing
-        const rRailing = new THREE.Mesh(new THREE.BoxGeometry(12, 36, segmentLength * 2 + 8), barrierMat);
-        rRailing.position.copy(mid).addScaledVector(right, roadWidth * 1.35).y += 18;
-        rRailing.lookAt(p2);
-        rRailing.castShadow = true;
-        rRailing.receiveShadow = true;
-        roadGroup.add(rRailing);
-
-        // TechPro blocks lining the outer crash zones of sharp turns
-        const turnComplexityScale = Math.abs(segments[i].curve);
-        if (turnComplexityScale > 0.8) {
-          const isOuterLeft = segments[i].curve > 0; // turn curves right -> outer is left
-          const colorBanding = (i % 4 === 0) ? "#ef4444" : "#ffffff";
-          const techProMat = new THREE.MeshStandardMaterial({
-            color: colorBanding,
-            roughness: 0.8,
-            metalness: 0.05
-          });
-          const techPro = new THREE.Mesh(new THREE.BoxGeometry(22, 54, segmentLength * 2 + 10), techProMat);
-          const blockOffset = isOuterLeft ? -roadWidth * 1.45 : roadWidth * 1.45;
-          techPro.position.copy(mid).addScaledVector(right, blockOffset).y += 24;
-          techPro.lookAt(p2);
-          techPro.castShadow = true;
-          techPro.receiveShadow = true;
-          roadGroup.add(techPro);
-        }
-      }
-      
-      if (isDark) {
-        const dividerGeom = new THREE.PlaneGeometry(roadWidth * 0.03, segmentLength * 0.5);
-        dividerGeom.rotateX(-Math.PI / 2);
-        const dividerMesh = new THREE.Mesh(dividerGeom, new THREE.MeshBasicMaterial({ color: "#ffffff" }));
-        dividerMesh.position.copy(mid).y += 2;
-        dividerMesh.lookAt(p2);
-        roadGroup.add(dividerMesh);
-      }
-    }
-    scene.add(roadGroup);
-    
-    // Distant background low-poly mountains for supreme atmospheric depth
-    const mountainCount = 14;
-    const mountainGroup = new THREE.Group();
-    const mountainGeom = new THREE.ConeGeometry(5000, 6000, 4); // 4-sided low-poly peaks
-    const mountainMat = new THREE.MeshStandardMaterial({
-      color: currentTrack.id === "bathurst" ? "#9a3412" : "#14532d", // Warm terracotta outback vs lush evergreen forest
-      roughness: 0.95,
-      metalness: 0.05,
-      flatShading: true
-    });
-    for (let i = 0; i < mountainCount; i++) {
-      const cone = new THREE.Mesh(mountainGeom, mountainMat);
-      const angle = (i / mountainCount) * Math.PI * 2;
-      const distance = 26000 + Math.random() * 5000;
-      const mx = Math.sin(angle) * distance;
-      const mz = Math.cos(angle) * distance;
-      const my = -1000 + Math.random() * 800;
-      cone.position.set(mx, my, mz);
-      const scaleY = 0.8 + Math.random() * 1.5;
-      const scaleXZ = 1.2 + Math.random() * 1.5;
-      cone.scale.set(scaleXZ, scaleY, scaleXZ);
-      cone.receiveShadow = true;
-      mountainGroup.add(cone);
-    }
-    scene.add(mountainGroup);
-
-    // Spectator grandstand builder
-    const createGrandstand = (pos: THREE.Vector3, lookAtTarget: THREE.Vector3) => {
-      const gs = new THREE.Group();
-      gs.position.copy(pos);
-      
-      const baseMat = new THREE.MeshStandardMaterial({ color: "#1e293b", roughness: 0.8, metalness: 0.4 });
-      const seatMat = new THREE.MeshStandardMaterial({ color: "#ef4444", roughness: 0.7 }); // grandstand seats red
-      const canopyMat = new THREE.MeshStandardMaterial({ color: "#f8fafc", roughness: 0.4, metalness: 0.3 }); // white canopy roof
-      
-      // Main scaffold structure
-      const mainBase = new THREE.Mesh(new THREE.BoxGeometry(600, 160, 400), baseMat);
-      mainBase.position.y = 80;
-      mainBase.castShadow = true;
-      mainBase.receiveShadow = true;
-      gs.add(mainBase);
-
-      // Canopy roof
-      const canopy = new THREE.Mesh(new THREE.BoxGeometry(620, 20, 420), canopyMat);
-      canopy.position.set(0, 240, -40);
-      canopy.castShadow = true;
-      gs.add(canopy);
-
-      // Support pillars
-      const pillarGeom = new THREE.CylinderGeometry(8, 8, 240, 6);
-      const pillarMat = new THREE.MeshStandardMaterial({ color: "#64748b", metalness: 0.9, roughness: 0.2 });
-      
-      const p1 = new THREE.Mesh(pillarGeom, pillarMat); p1.position.set(-290, 120, 190);
-      const p2 = new THREE.Mesh(pillarGeom, pillarMat); p2.position.set(290, 120, 190);
-      const p3 = new THREE.Mesh(pillarGeom, pillarMat); p3.position.set(-290, 120, -190);
-      const p4 = new THREE.Mesh(pillarGeom, pillarMat); p4.position.set(290, 120, -190);
-      p1.castShadow = true; p2.castShadow = true; p3.castShadow = true; p4.castShadow = true;
-      gs.add(p1, p2, p3, p4);
-
-      // Billboard signs on top of grandstands
-      const board = new THREE.Mesh(new THREE.BoxGeometry(400, 60, 10), new THREE.MeshStandardMaterial({ color: "#111111", roughness: 0.5 }));
-      board.position.set(0, 280, -200);
-      const lightSign = new THREE.Mesh(new THREE.BoxGeometry(380, 45, 12), new THREE.MeshBasicMaterial({ color: "#eab308" })); // glowing yellow sponsor sign
-      lightSign.position.set(0, 280, -195);
-      gs.add(board, lightSign);
-
-      gs.lookAt(lookAtTarget);
-      return gs;
     };
 
-    // Spawn grandstands along the start-finish straight zone
-    for (const gi of [15, 45, 75]) {
-      const pStart = points[gi];
-      const pNext = points[(gi + 1) % segments.length];
-      if (pStart && pNext) {
-        const dir = new THREE.Vector3().subVectors(pNext, pStart).normalize();
-        const rightVec = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize();
-        const gsPos = new THREE.Vector3().copy(pStart).addScaledVector(rightVec, -roadWidth * 3.0);
-        const lookTarget = new THREE.Vector3().copy(pStart).addScaledVector(rightVec, roadWidth);
-        const grandstand = createGrandstand(gsPos, lookTarget);
-        scene.add(grandstand);
-      }
+    // Pre-calculate smooth boundary vectors using wider chord (±3 segments) to eliminate facet kinks
+    const boundaryVectors: { right: THREE.Vector3; dir: THREE.Vector3 }[] = [];
+    for (let i = 0; i < len; i++) {
+      const pNext = getTrackPoint(i + 3);
+      const pPrev = getTrackPoint(i - 3);
+      
+      const dir = new THREE.Vector3().subVectors(pNext, pPrev).normalize();
+      const right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize();
+      boundaryVectors.push({ right, dir });
     }
 
-    // Trees, poles, billboards
-    const trees = new THREE.Group();
-    const billboards = new THREE.Group();
-    
-    const trunkGeom = new THREE.CylinderGeometry(15, 18, 120, 6);
-    trunkGeom.translate(0, 60, 0);
-    const trunkMat = new THREE.MeshStandardMaterial({ color: "#451a03", roughness: 0.95 });
-    
-    const foliageGeom = new THREE.ConeGeometry(95, 260, 5);
-    foliageGeom.translate(0, 200, 0);
-    
-    // Variegated organic green shades to replace flat sterile green forest!
-    const foliageMats = [
-      new THREE.MeshStandardMaterial({ color: "#064e2e", roughness: 0.92 }), // Deep pine green
-      new THREE.MeshStandardMaterial({ color: "#14532d", roughness: 0.9 }),  // Forest moss
-      new THREE.MeshStandardMaterial({ color: "#166534", roughness: 0.95 }), // Lush emerald
-      new THREE.MeshStandardMaterial({ color: "#0f5132", roughness: 0.88 })  // Deep juniper
-    ];
-    
-    for (let i = 0; i < segments.length; i += 2) {
-      const seg = segments[i];
-      if (seg.sprite) {
-        const p1 = points[i];
-        const p2 = points[(i + 1) % segments.length];
-        if (!p1 || !p2) continue;
-        const dir = new THREE.Vector3().subVectors(p2, p1).normalize();
-        const right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize();
-        
-        const sideOffset = seg.sprite.offsetX * roadWidth * 1.62;
-        const spawnPos = new THREE.Vector3().copy(p1).addScaledVector(right, sideOffset);
-        
-        if (seg.sprite.type === "tree") {
-          const tree = new THREE.Group();
-          tree.position.copy(spawnPos);
-          
-          const trunk = new THREE.Mesh(trunkGeom, trunkMat);
-          trunk.castShadow = true;
-          trunk.receiveShadow = true;
-          
-          const leafMatInstance = foliageMats[i % foliageMats.length];
-          const foliage = new THREE.Mesh(foliageGeom, leafMatInstance);
-          foliage.castShadow = true;
-          foliage.receiveShadow = true;
-          
-          tree.add(trunk, foliage);
-          tree.scale.set(1.4, 1.4, 1.4);
-          trees.add(tree);
-        } else if (seg.sprite.type === "billboard") {
-          const bbNode = new THREE.Group();
-          bbNode.position.copy(spawnPos);
-          
-          const poleGeom = new THREE.CylinderGeometry(10, 10, 240, 6);
-          const pole = new THREE.Mesh(poleGeom, trunkMat);
-          pole.position.y = 120;
-          pole.castShadow = true;
-          pole.receiveShadow = true;
-          bbNode.add(pole);
-          
-          const boardGeom = new THREE.BoxGeometry(450, 150, 24);
-          const boardMat = new THREE.MeshStandardMaterial({
-            color: seg.sprite.color === "#111" ? "#ef4444" : "#1e40af",
-            roughness: 0.2,
-            metalness: 0.8
-          });
-          const board = new THREE.Mesh(boardGeom, boardMat);
-          board.position.y = 220;
-          board.lookAt(new THREE.Vector3().addVectors(spawnPos, right));
-          board.castShadow = true;
-          board.receiveShadow = true;
-          bbNode.add(board);
-          
-          billboards.add(bbNode);
-        }
-      }
-    }
-    scene.add(trees, billboards);
-    
-    // Player Car Mesh geometry
-    const pGroup = new THREE.Group();
-    const pColorHex = currentCar.color.startsWith("#") ? currentCar.color : `#${currentCar.color}`;
-    const chassisGeom = new THREE.BoxGeometry(190, 62, 380);
-    const chassisMesh = new THREE.Mesh(chassisGeom, new THREE.MeshStandardMaterial({
-      color: new THREE.Color(pColorHex),
-      metalness: 0.9,
-      roughness: 0.15
-    }));
-    chassisMesh.position.y = 48;
-    chassisMesh.castShadow = true;
-    chassisMesh.receiveShadow = true;
-    pGroup.add(chassisMesh);
-    
-    const glassMat = new THREE.MeshStandardMaterial({ color: "#0b1329", metalness: 0.95, roughness: 0.05 });
-    const pCabin = new THREE.Mesh(new THREE.BoxGeometry(110, 48, 160), glassMat);
-    pCabin.position.set(0, 90, -40);
-    pCabin.castShadow = true;
-    pCabin.receiveShadow = true;
-    pGroup.add(pCabin);
-    
-    const aeroLevel = currentCar.upgrades.aerodynamics;
-    const spoilerGroup = new THREE.Group();
-    spoilerGroup.position.set(0, 80, -160);
-    const strutGeom = new THREE.CylinderGeometry(4, 4, 40, 6);
-    const carbonMat = new THREE.MeshStandardMaterial({ color: "#111111", roughness: 0.6, metalness: 0.9 });
-    const strutL = new THREE.Mesh(strutGeom, carbonMat);
-    strutL.position.x = 65;
-    strutL.castShadow = true;
-    const strutR = new THREE.Mesh(strutGeom, carbonMat);
-    strutR.position.x = -65;
-    strutR.castShadow = true;
-    spoilerGroup.add(strutL, strutR);
-    
-    const bladeW = 210 + (aeroLevel * 15);
-    const spBlade = new THREE.Mesh(new THREE.BoxGeometry(bladeW, 8, 35), carbonMat);
-    spBlade.position.y = 20;
-    spBlade.castShadow = true;
-    spoilerGroup.add(spBlade);
-    pGroup.add(spoilerGroup);
-    
-    const headG = new THREE.BoxGeometry(16, 20, 8);
-    const lampMat = new THREE.MeshBasicMaterial({ color: "#ffffff" });
-    const lH1 = new THREE.Mesh(headG, lampMat);
-    lH1.position.set(70, 48, 186);
-    const lH2 = new THREE.Mesh(headG, lampMat);
-    lH2.position.set(-70, 48, 186);
-    pGroup.add(lH1, lH2);
-    
-    const bGlow1 = new THREE.Mesh(new THREE.BoxGeometry(28, 14, 8), new THREE.MeshBasicMaterial({ color: "#770000" }));
-    bGlow1.position.set(75, 48, -186);
-    const bGlow2 = new THREE.Mesh(new THREE.BoxGeometry(28, 14, 8), new THREE.MeshBasicMaterial({ color: "#770000" }));
-    bGlow2.position.set(-75, 48, -186);
-    pGroup.add(bGlow1, bGlow2);
-    threeBrakeRefs.current = [bGlow1, bGlow2];
-
-    // Ambient Occlusion shadow plate underneath player car to ground it on asphalt beautifully
-    const playerShadowPlate = new THREE.Mesh(
-      new THREE.PlaneGeometry(160, 360),
-      new THREE.MeshBasicMaterial({ color: "#000000", transparent: true, opacity: 0.45 })
+    // High-fidelity procedural motorsport circuit (textured asphalt, curbs, gravel traps, barriers, gantry, grandstands, forest, hills)
+    const builtTrack = buildRealisticTrack(
+      scene,
+      renderer,
+      currentTrack,
+      points,
+      segments,
+      boundaryVectors,
+      roadWidth,
+      segmentLength
     );
-    playerShadowPlate.rotation.x = -Math.PI / 2;
-    playerShadowPlate.position.y = 1;
-    pGroup.add(playerShadowPlate);
+    
+    // Player Car High-Fidelity Sculpted 3D Model (scaled from real-world meters to track coordinates)
+    const CAR_SCALE = 90;
+    const builtCarDisposers: BuiltCarModel[] = [];
 
-    // Build gorgeous rotating 3D racing wheel structures!
-    const wheelPositions = [
-      { x: 86, y: 35, z: 120, name: "fl" },  // Front Left
-      { x: -86, y: 35, z: 120, name: "fr" }, // Front Right
-      { x: 86, y: 35, z: -120, name: "rl" }, // Rear Left
-      { x: -86, y: 35, z: -120, name: "rr" } // Rear Right
-    ];
+    const pGroup = new THREE.Group();
+    const builtPlayer = buildCarModel(currentCar);
+    builtCarDisposers.push(builtPlayer);
 
-    const playerWheels: THREE.Group[] = [];
-    const tyreGeom = new THREE.CylinderGeometry(35, 35, 45, 12);
-    tyreGeom.rotateZ(Math.PI / 2);
-    const tyreMat = new THREE.MeshStandardMaterial({ color: "#111111", roughness: 0.85, metalness: 0.1 });
-    
-    const rimGeom = new THREE.CylinderGeometry(20, 20, 47, 12);
-    rimGeom.rotateZ(Math.PI / 2);
-    const rimMat = new THREE.MeshStandardMaterial({ color: "#cbd5e1", roughness: 0.15, metalness: 0.95 });
-    
-    wheelPositions.forEach((pos) => {
-      const wGroup = new THREE.Group();
-      wGroup.position.set(pos.x, pos.y, pos.z);
-      wGroup.name = pos.name;
-      
-      const spinGroup = new THREE.Group();
-      spinGroup.name = "spin";
-      
-      const tyre = new THREE.Mesh(tyreGeom, tyreMat);
-      tyre.castShadow = true;
-      tyre.receiveShadow = true;
-      spinGroup.add(tyre);
-      
-      const rim = new THREE.Mesh(rimGeom, rimMat);
-      rim.castShadow = true;
-      rim.receiveShadow = true;
-      spinGroup.add(rim);
-      
-      // Structural spokes matching racing rims
-      const spoke1 = new THREE.Mesh(new THREE.BoxGeometry(8, 38, 48), carbonMat);
-      const spoke2 = new THREE.Mesh(new THREE.BoxGeometry(38, 8, 48), carbonMat);
-      spoke1.castShadow = true;
-      spoke2.castShadow = true;
-      spinGroup.add(spoke1, spoke2);
-      
-      wGroup.add(spinGroup);
-      pGroup.add(wGroup);
-      playerWheels.push(wGroup);
-    });
-    threePlayerWheelsRef.current = playerWheels;
-    
+    const carModel = builtPlayer.group;
+    carModel.name = "carModel";
+    carModel.rotation.y = 0; // +Z is front, matching Object3D.lookAt forward direction down the track
+    carModel.scale.setScalar(CAR_SCALE);
+    pGroup.add(carModel);
+
+    // Move soft radial contact shadow onto pGroup so it stays flush on tarmac during VTOL flight hover
+    builtPlayer.group.remove(builtPlayer.shadowPlate);
+    builtPlayer.shadowPlate.scale.set(CAR_SCALE, CAR_SCALE, CAR_SCALE);
+    builtPlayer.shadowPlate.position.y = 1.2;
+    pGroup.add(builtPlayer.shadowPlate);
+    threePlayerShadowRef.current = builtPlayer.shadowPlate;
+
+    threeBrakeRefs.current = builtPlayer.brakeLightMeshes;
+    threeTeslaThrusterPlumesRef.current = builtPlayer.thrusterPlumes;
+    threeTeslaCanardsRef.current = builtPlayer.canardWings;
+    threeTeslaAuraRef.current = builtPlayer.hoverAura;
+    threePlayerWheelsRef.current = builtPlayer.wheelAssemblies;
+
     scene.add(pGroup);
     threePlayerCarRef.current = pGroup;
-    
-    // AI Opponent Cars
+
+    // AI Opponent Cars — each built with its authentic vehicle silhouette from INITIAL_CARS
     const aiGroups: THREE.Group[] = [];
     const aiWheelsList: THREE.Group[][] = [];
 
     aiDriversRef.current.forEach((ai) => {
+      const baseCar = INITIAL_CARS.find((c) => c.id === ai.carId) || INITIAL_CARS[0];
+      const builtAI = buildCarModel(baseCar, { isAI: true, colorOverride: ai.color });
+      builtCarDisposers.push(builtAI);
+
       const aiCGroup = new THREE.Group();
-      const aiChassis = new THREE.Mesh(chassisGeom, new THREE.MeshStandardMaterial({
-        color: new THREE.Color(ai.color),
-        metalness: 0.82,
-        roughness: 0.2
-      }));
-      aiChassis.position.y = 48;
-      aiChassis.castShadow = true;
-      aiChassis.receiveShadow = true;
-      aiCGroup.add(aiChassis);
-      
-      const aiCabin = new THREE.Mesh(new THREE.BoxGeometry(110, 48, 160), glassMat);
-      aiCabin.position.set(0, 90, -40);
-      aiCabin.castShadow = true;
-      aiCabin.receiveShadow = true;
-      aiCGroup.add(aiCabin);
-      
-      const aiSp = new THREE.Mesh(new THREE.BoxGeometry(210, 8, 35), carbonMat);
-      aiSp.position.set(0, 100, -160);
-      aiSp.castShadow = true;
-      aiSp.receiveShadow = true;
-      aiCGroup.add(aiSp);
+      builtAI.group.name = "aiModel";
+      builtAI.group.rotation.y = 0; // +Z forward along track
+      builtAI.group.scale.setScalar(CAR_SCALE);
+      aiCGroup.add(builtAI.group);
 
-      const aiShadowPlate = new THREE.Mesh(
-        new THREE.PlaneGeometry(160, 360),
-        new THREE.MeshBasicMaterial({ color: "#000000", transparent: true, opacity: 0.45 })
-      );
-      aiShadowPlate.rotation.x = -Math.PI / 2;
-      aiShadowPlate.position.y = 1;
-      aiCGroup.add(aiShadowPlate);
-
-      // AI Wheels list
-      const aiWheels: THREE.Group[] = [];
-      wheelPositions.forEach((pos) => {
-        const wGroup = new THREE.Group();
-        wGroup.position.set(pos.x, pos.y, pos.z);
-        wGroup.name = pos.name;
-        
-        const spinGroup = new THREE.Group();
-        spinGroup.name = "spin";
-        
-        const tyre = new THREE.Mesh(tyreGeom, tyreMat);
-        tyre.castShadow = true;
-        tyre.receiveShadow = true;
-        spinGroup.add(tyre);
-        
-        const rim = new THREE.Mesh(rimGeom, rimMat);
-        rim.castShadow = true;
-        rim.receiveShadow = true;
-        spinGroup.add(rim);
-        
-        const spoke1 = new THREE.Mesh(new THREE.BoxGeometry(8, 38, 48), carbonMat);
-        const spoke2 = new THREE.Mesh(new THREE.BoxGeometry(38, 8, 48), carbonMat);
-        spoke1.castShadow = true;
-        spoke2.castShadow = true;
-        spinGroup.add(spoke1, spoke2);
-        
-        wGroup.add(spinGroup);
-        aiCGroup.add(wGroup);
-        aiWheels.push(wGroup);
-      });
-      
       scene.add(aiCGroup);
       aiGroups.push(aiCGroup);
-      aiWheelsList.push(aiWheels);
+      aiWheelsList.push(builtAI.wheelAssemblies);
     });
     threeAICarsRef.current = aiGroups;
     threeAIWheelsRef.current = aiWheelsList;
+
+    // Immediately place player car and camera on track centerline for frame 0
+    const p0 = points[0] || new THREE.Vector3(0, 0, 0);
+    const p1 = points[1] || new THREE.Vector3(0, 0, segmentLength);
+    const forward0 = new THREE.Vector3().subVectors(p1, p0).normalize();
+    pGroup.position.copy(p0);
+    pGroup.lookAt(new THREE.Vector3().addVectors(p0, forward0));
+
+    const initCamPos = p0.clone().sub(forward0.clone().multiplyScalar(360));
+    initCamPos.y += 180;
+    camera.position.copy(initCamPos);
+    camera.lookAt(p0.x, p0.y + 45, p0.z);
+
+    // Immediately place AI cars on starting grid slots ahead
+    aiDriversRef.current.forEach((ai, idx) => {
+      const aiCGroup = aiGroups[idx];
+      if (aiCGroup) {
+        const aiIdx = Math.floor(ai.position / segmentLength) % segments.length;
+        const aiCur = points[aiIdx];
+        const aiNxt = points[(aiIdx + 1) % segments.length] || aiCur;
+        const aiFwd = new THREE.Vector3().subVectors(aiNxt, aiCur).normalize();
+        const aiRgt = new THREE.Vector3().crossVectors(aiFwd, new THREE.Vector3(0, 1, 0)).normalize();
+        const aiPos = aiCur.clone().addScaledVector(aiRgt, ai.lane * roadWidth * 1.05);
+        aiCGroup.position.copy(aiPos);
+        aiCGroup.lookAt(new THREE.Vector3().addVectors(aiPos, aiFwd));
+      }
+    });
     
-    const grid = new THREE.GridHelper(100000, 200, "#1a1f2e", "#0a0c12");
-    grid.position.y = -1;
-    scene.add(grid);
+    const fxManager = new CollisionFXManager(scene);
+    collisionFXRef.current = fxManager;
 
     renderer.render(scene, camera);
 
     return () => {
       window.removeEventListener("resize", handleResize);
+      fxManager.dispose();
+      collisionFXRef.current = null;
+      builtTrack.dispose();
+      builtCarDisposers.forEach((c) => c.dispose());
+      envRT.dispose();
       if (threeRendererRef.current) {
-        threeRendererRef.current.dispose();
+        try {
+          threeRendererRef.current.dispose();
+        } catch (err) {}
         threeRendererRef.current = null;
       }
       threeSceneRef.current = null;
@@ -859,6 +706,10 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       threeBrakeRefs.current = [];
       threePlayerWheelsRef.current = [];
       threeAIWheelsRef.current = [];
+      threeTeslaThrusterPlumesRef.current = [];
+      threeTeslaCanardsRef.current = [];
+      threeTeslaAuraRef.current = null;
+      threePlayerShadowRef.current = null;
       threeSunLightRef.current = null;
       threeSkyGroupRef.current = null;
       threeSparkGroupsRef.current = [];
@@ -867,91 +718,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
 
   // Initialize Track Data
   useEffect(() => {
-    // Generate the custom pseudo-3D road segments
-    const segments: RoadSegment[] = [];
-    const complexity = currentTrack.turnComplexity;
-    
-    for (let i = 0; i < currentTrack.segmentCount; i++) {
-      let curve = 0;
-      let pitch = 0;
-      
-      // Lay down strategic curves for authentic licensed tracks
-      if (currentTrack.id === "spa") {
-        // Eau Rouge climb segment (approx index 300 to 500)
-        if (i > 250 && i < 350) { curve = -1.2 * complexity; pitch = 85; } // steep up-left
-        else if (i >= 350 && i < 450) { curve = 1.4 * complexity; pitch = -35; } // crest right
-        else if (i > 600 && i < 800) curve = 0.4 * complexity; // Kemmel Straight slight curve
-        else if (i > 1200 && i < 1400) curve = -1.8 * complexity; // Brussels loop
-        else if (i > 2000 && i < 2200) curve = -2.2 * complexity; // Pouhon double left-hander
-        else if (i > 3200 && i < 3400) curve = 1.6 * complexity; // Blanchimont fast corner
-        else if (i > 3800 && i < 4100) curve = -0.5 * complexity; // Bus stop chicane
-      } else if (currentTrack.id === "monza") {
-        // Straight 1 to chicane
-        if (i > 400 && i < 460) curve = 3.5 * complexity; // Retifilo chicane right
-        else if (i >= 460 && i < 520) curve = -3.5 * complexity; // Retifilo chicane left
-        else if (i > 800 && i < 1100) curve = 0.5 * complexity; // Curva Grande sweeping right
-        else if (i > 1500 && i < 1620) curve = -2.5 * complexity; // Roggia chicane
-        else if (i > 2100 && i < 2400) curve = 1.2 * complexity; // Lesmo corners
-        else if (i > 2700 && i < 3000) curve = 2.4 * complexity; // Parabolica long sweeping curve
-      } else if (currentTrack.id === "silverstone") {
-        if (i > 200 && i < 400) curve = 1.8 * complexity; // Copse
-        else if (i > 600 && i < 750) curve = -2.2 * complexity; // Maggots
-        else if (i >= 750 && i < 900) curve = 2.4 * complexity; // Becketts
-        else if (i >= 900 && i < 1050) curve = -1.5 * complexity; // Chapel exit
-        else if (i > 1600 && i < 1920) curve = 1.2 * complexity; // Stow corner
-        else if (i > 2500 && i < 2800) curve = 2.0 * complexity; // Club corner
-      } else if (currentTrack.id === "bathurst") {
-        // Mountain ascent
-        if (i > 300 && i < 1000) { pitch = 140; curve = 0.8 * complexity; } // Mountain climb
-        if (i > 1000 && i < 1300) { curve = -3.0 * complexity; pitch = -20; } // The Cutting
-        if (i > 1300 && i < 2000) { curve = 3.5 * complexity; pitch = -80; } // Skyline and Dipper drop steep downhill walls
-        if (i > 2400 && i < 3300) { curve = 0.2; pitch = 0; } // Conrod Straight flat speed
-        if (i > 3500 && i < 3700) curve = 2.2 * complexity; // Chase chicane
-      } else {
-        // Default Suzuka figure 8 and S-curves
-        if (i > 150 && i < 450) curve = (i % 80 > 40 ? 1.5 : -1.5) * complexity; // S Curves
-        else if (i > 800 && i < 1100) curve = -2.0 * complexity; // Degner
-        else if (i > 1700 && i < 1900) curve = 2.3 * complexity; // Hairpin
-        else if (i > 2500 && i < 2800) curve = -1.6 * complexity; // Spoon curve
-        else if (i > 3200 && i < 3400) curve = 3.0 * complexity; // 130R high speed
-      }
-
-      // Add billboards and decorations on sides of specific segments
-      let sprite: RoadSegment["sprite"] = undefined;
-      if (i % 70 === 0 && i > 30) {
-        const side = i % 140 === 0 ? -1.8 : 1.8;
-        const sponsors = ["Rolex", "Pirelli", "Tag Heuer", "Ferrari", "Porsche", "Mobil1", "Michelin", "RedBull"];
-        sprite = {
-          type: "billboard",
-          name: sponsors[Math.floor((i / 70) % sponsors.length)],
-          offsetX: side,
-          color: (i / 70) % 2 === 0 ? "#111" : "#fff"
-        };
-      } else if (i % 150 === 20) {
-        sprite = {
-          type: "tree",
-          name: i % 2 === 0 ? "Pine Tree" : "Oak Tree",
-          offsetX: i % 300 === 0 ? -2.2 : 2.2
-        };
-      } else if (i % 300 === 180) {
-        sprite = {
-          type: "grandstand",
-          name: "Main Grandstand",
-          offsetX: -2.8,
-          color: "#0f172a"
-        };
-      }
-
-      segments.push({
-        index: i,
-        p1: { x: 0, y: 0, z: i * segmentLength, screenX: 0, screenY: 0, screenW: 0 },
-        p2: { x: 0, y: 0, z: (i + 1) * segmentLength, screenX: 0, screenY: 0, screenW: 0 },
-        curve,
-        pitch,
-        sprite
-      });
-    }
-    
+    const segments = createTrackSegments(currentTrack, segmentLength);
     segmentsRef.current = segments;
 
     // staggered grid AI racers: starting staggered back to front
@@ -987,7 +754,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     lapTimesRef.current = [];
     currentLapStartTimeRef.current = Date.now();
     currentSectorStartTimeRef.current = Date.now();
-  }, [currentTrack]);
+  }, [currentTrack, currentCar]);
 
   // Audio Synthesizer Controls
   const toggleMute = () => {
@@ -1003,6 +770,11 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
   // Keyboard Event Listeners
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const gameKeys = ["Space", " ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyS", "KeyA", "KeyD"];
+      if (gameKeys.includes(e.code) || gameKeys.includes(e.key)) {
+        e.preventDefault();
+      }
+
       keysPressedRef.current[e.code] = true;
       keysPressedRef.current[e.key.toLowerCase()] = true;
 
@@ -1026,6 +798,19 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
           return "chase";
         });
       }
+      if (KEYS.FLIGHT.includes(e.code) || KEYS.FLIGHT.includes(e.key)) {
+        if (currentCar.isFlyingCar) {
+          setIsFlightMode(prev => {
+            const next = !prev;
+            isFlightModeRef.current = next;
+            targetFlightAltitudeRef.current = next ? 80 : 0;
+            return next;
+          });
+        }
+      }
+      if (KEYS.REJOIN.includes(e.code) || KEYS.REJOIN.includes(e.key)) {
+        isRejoiningTrackRef.current = true;
+      }
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
@@ -1039,7 +824,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
-  }, [transmissionMode]);
+  }, [transmissionMode, currentCar]);
 
   // Launch HTML5 Web Audio Synthesizer
   const initSynth = () => {
@@ -1050,17 +835,19 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       const ctx = new AudioCtx();
       audioContextRef.current = ctx;
 
-      // 1. Core Engine Oscillator Setup (Lower register mechanical roar)
+      const isTesla = currentCar.isFlyingCar || currentCar.brand === "Tesla";
+
+      // 1. Core Engine Oscillator Setup (Lower register mechanical roar / Electric turbine hum)
       const engineOsc = ctx.createOscillator();
-      engineOsc.type = "sawtooth"; // Gives that rich throaty GT3 / V12 growl
+      engineOsc.type = isTesla ? "sine" : "sawtooth";
       
       const engineGain = ctx.createGain();
       engineGain.gain.value = isMuted ? 0 : 0.10;
 
-      // Low pass filter to make the base engine sound heavier and muscular
+      // Low pass filter
       const filter = ctx.createBiquadFilter();
-      filter.type = "lowpass";
-      filter.frequency.value = 850;
+      filter.type = isTesla ? "bandpass" : "lowpass";
+      filter.frequency.value = isTesla ? 1200 : 850;
 
       engineOsc.connect(filter);
       filter.connect(engineGain);
@@ -1070,16 +857,16 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       engineOscillatorRef.current = engineOsc;
       engineGainNodeRef.current = engineGain;
 
-      // 1b. HIGH-PITCHED SCREAMER HARMONIC (F1/Hypercar high-frequency transmission whine and valve scream)
+      // 1b. HIGH-PITCHED SCREAMER HARMONIC (F1 scream / SpaceX plasma thruster roar)
       const screamerOsc = ctx.createOscillator();
-      screamerOsc.type = "triangle"; // clean high frequency scream
+      screamerOsc.type = isTesla ? "sawtooth" : "triangle";
       
       const screamerGain = ctx.createGain();
       screamerGain.gain.value = 0; // Ramps up on throttle / RPM
 
       const screamerFilter = ctx.createBiquadFilter();
       screamerFilter.type = "highpass";
-      screamerFilter.frequency.value = 350; // Filter out low registers
+      screamerFilter.frequency.value = isTesla ? 500 : 350;
 
       screamerOsc.connect(screamerFilter);
       screamerFilter.connect(screamerGain);
@@ -1148,67 +935,44 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     }
   };
 
-  // Dynamically emit interactive collision spark particles in our running Three.js engine
-  const spawn3DClashSparks = (targetZ: number, targetLane: number) => {
-    const scene = threeSceneRef.current;
+  // Helper to resolve exact world coordinates & track orientation
+  const getWorldTrackFrame = (targetZ: number, targetLane: number) => {
     const points = threePointsRef.current;
-    if (!scene || !points) return;
-
-    try {
-      const count = 35;
-      const geom = new THREE.BufferGeometry();
-      const positions = new Float32Array(count * 3);
-      const velocities: { x: number; y: number; z: number }[] = [];
-
-      const segments = segmentsRef.current;
-      const pIdx = Math.floor(targetZ / segmentLength) % segments.length;
-      const pRatio = (targetZ % segmentLength) / segmentLength;
-      const pCurrent = points[pIdx];
-      const pNext = points[(pIdx + 1) % segments.length];
-      if (!pCurrent || !pNext) return;
-
-      const forwardDir = new THREE.Vector3().subVectors(pNext, pCurrent).normalize();
-      const rightDir = new THREE.Vector3().crossVectors(forwardDir, new THREE.Vector3(0, 1, 0)).normalize();
-      const basePos = new THREE.Vector3().lerpVectors(pCurrent, pNext, pRatio);
-      basePos.addScaledVector(rightDir, targetLane * roadWidth * 1.05);
-      basePos.y += 25; // Rise slightly above surface level
-
-      for (let i = 0; i < count; i++) {
-        positions[i * 3] = basePos.x;
-        positions[i * 3 + 1] = basePos.y;
-        positions[i * 3 + 2] = basePos.z;
-
-        // Spread spark velocity sprays outwards
-        const vx = (Math.random() - 0.5) * 620 - (rightDir.x * 200);
-        const vy = Math.random() * 520 + 220; 
-        const vz = (Math.random() - 0.5) * 620 - (forwardDir.z * 400); 
-        velocities.push({ x: vx, y: vy, z: vz });
-      }
-
-      geom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-      
-      const mat = new THREE.PointsMaterial({
-        color: "#f97316", // Bright radiant orange
-        size: 320,
-        transparent: true,
-        opacity: 0.95,
-        sizeAttenuation: true,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false
-      });
-
-      const sparkPoints = new THREE.Points(geom, mat);
-      scene.add(sparkPoints);
-
-      threeSparkGroupsRef.current.push({
-        pointsMesh: sparkPoints,
-        velocities,
-        age: 0,
-        maxAge: 40
-      });
-    } catch (err) {
-      console.warn("Failed to spawn sparks:", err);
+    const segments = segmentsRef.current;
+    if (!points || !segments || segments.length === 0) return null;
+    const len = segments.length;
+    const wrappedZ = ((targetZ % (len * segmentLength)) + len * segmentLength) % (len * segmentLength);
+    const pIdx = Math.floor(wrappedZ / segmentLength) % len;
+    const pRatio = (wrappedZ % segmentLength) / segmentLength;
+    const pCurrent = points[pIdx];
+    let pNext = points[(pIdx + 1) % len];
+    if (!pCurrent || !pNext) return null;
+    if (pIdx === len - 1) {
+      pNext = pNext.clone();
+      pNext.z += len * segmentLength;
     }
+    const forwardDir = new THREE.Vector3().subVectors(pNext, pCurrent).normalize();
+    const rightDir = new THREE.Vector3().crossVectors(forwardDir, new THREE.Vector3(0, 1, 0)).normalize();
+    const pos = new THREE.Vector3().lerpVectors(pCurrent, pNext, pRatio);
+    pos.addScaledVector(rightDir, targetLane * roadWidth * 1.05);
+    return { pos, forwardDir, rightDir };
+  };
+
+  // Emit layered 3D collision animation (flash, shockwave, sparks, tumbling debris, smoke)
+  const spawn3DClashSparks = (
+    targetZ: number,
+    targetLane: number,
+    severity = 1.0,
+    pushSign = 1,
+    opponentColor = "#ef4444"
+  ) => {
+    const fx = collisionFXRef.current;
+    if (!fx) return;
+    const frame = getWorldTrackFrame(targetZ, targetLane);
+    if (!frame) return;
+    frame.pos.y += 38;
+    const lateralNormal = frame.rightDir.clone().multiplyScalar(pushSign);
+    fx.spawnCollision(frame.pos, lateralNormal, frame.forwardDir, severity, currentCar.color, opponentColor);
   };
 
   // Call Team Crew Chief server endpoint to generate personalized live commentary
@@ -1296,7 +1060,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       
       // Determine controllers active
       const throttle = KEYS.UP.some(k => keysPressedRef.current[k]);
-      const brake = KEYS.DOWN.some(k => keysPressedRef.current[k]);
+      const brake = KEYS.DOWN.some(k => keysPressedRef.current[k]) || KEYS.HANDBRAKE.some(k => keysPressedRef.current[k]);
       const steeringLeft = KEYS.LEFT.some(k => keysPressedRef.current[k]);
       const steeringRight = KEYS.RIGHT.some(k => keysPressedRef.current[k]);
       const offroad = Math.abs(playerXRef.current) > 1.05;
@@ -1308,6 +1072,10 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         // More upgrades (represented inside baseStats.acceleration) increases acceleration power
         const accelerationFactor = 5.5 / baseStats.acceleration; 
         accelPower = 110 * accelerationFactor; 
+        // SpaceX Sub-Orbital Cold-Gas Rocket boost when in flight mode!
+        if (currentCar.isFlyingCar && isFlightModeRef.current) {
+          accelPower *= 1.25;
+        }
       }
 
       let deceleration = 18; // passive air resistance friction
@@ -1317,11 +1085,21 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         deceleration = 320 * brakeFactor;
       }
 
+      const isFlyingActive = !!(currentCar.isFlyingCar && isFlightModeRef.current);
       if (offroad) {
-        deceleration += 90; // severe gravel trapping penalty
-        if (speedRef.current > 40 && Math.random() < 0.03) {
-          requestCrewChiefRadio("running wide");
+        if (isFlyingActive) {
+          // Anti-gravity VTOL sky flight completely frictionless!
+          deceleration += 0;
+        } else {
+          // Off-track terrain has natural light rolling resistance without trapping or halting the car!
+          deceleration += 6;
+          if (speedRef.current > 70 && Math.random() < 0.005) {
+            requestCrewChiefRadio("running wide");
+          }
         }
+      }
+      if (offroad !== isOffTrack) {
+        setIsOffTrack(offroad);
       }
 
       // Compute Speed updates
@@ -1330,31 +1108,77 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       if (newSpeed > topSpeedCap) newSpeed = topSpeedCap;
       speedRef.current = newSpeed;
 
-      if (newSpeed > speedRecord) {
-        setSpeedRecord(Math.round(newSpeed));
+      if (newSpeed > speedRecordRef.current) {
+        speedRecordRef.current = Math.round(newSpeed);
+        setSpeedRecord(speedRecordRef.current);
       }
 
       // Compute Horizontal Steering & Lateral Gs
       // Lateral grip determines peak steering maneuverability before slipping takes over
       const gripFactor = baseStats.grip / 1.7;
-      const steeringForce = 2.4 * gripFactor * (newSpeed > 30 ? Math.max(0.3, 150 / newSpeed) : (newSpeed / 30));
+      const speedFactor = isFlyingActive ? 1.15 : (newSpeed > 10 ? Math.min(1.4, Math.max(0.45, 130 / (newSpeed + 25))) : 0.65);
+      const steeringForce = 2.65 * gripFactor * speedFactor;
       
-      if (steeringLeft) playerXRef.current -= steeringForce * dt;
-      if (steeringRight) playerXRef.current += steeringForce * dt;
-
-      // Check current segment to enforce steering centrifugal forces
-      const playerSegmentIndex = Math.floor(trackPositionRef.current / segmentLength) % segmentsRef.current.length;
-      const activeSegment = segmentsRef.current[playerSegmentIndex];
-      
-      // Add centrifugal lateral drag pushing the car to the opposite wall of track curve
-      if (newSpeed > 0 && activeSegment) {
-        const lateralPull = (newSpeed / topSpeedCap) * activeSegment.curve * centrifugalForce;
-        playerXRef.current -= lateralPull * dt;
+      if (steeringLeft) {
+        playerXRef.current -= steeringForce * dt;
+        isRejoiningTrackRef.current = false;
+      }
+      if (steeringRight) {
+        playerXRef.current += steeringForce * dt;
+        isRejoiningTrackRef.current = false;
       }
 
-      // Enforce physical barriers on track edges to prevent floating indefinitely
-      if (playerXRef.current < -2.2) playerXRef.current = -2.2;
-      if (playerXRef.current > 2.2) playerXRef.current = 2.2;
+      // Smooth vehicle yaw heading (car nose faces towards the direction of turn)
+      let targetYaw = 0;
+      if (steeringLeft) targetYaw = 0.28;
+      else if (steeringRight) targetYaw = -0.28;
+      carYawAngleRef.current += (targetYaw - carYawAngleRef.current) * Math.min(1, 10 * dt);
+
+      // Voluntary track rejoin (if requested via R key or HUD button)
+      if (isRejoiningTrackRef.current) {
+        playerXRef.current += (0 - playerXRef.current) * Math.min(1, 4.5 * dt);
+        if (Math.abs(playerXRef.current) < 0.04) {
+          playerXRef.current = 0;
+          isRejoiningTrackRef.current = false;
+        }
+      }
+
+      // VTOL Flight Altitude keyboard control (E / PageUp to ascend, Q / PageDown to descend)
+      if (isFlyingActive) {
+        const ascend = KEYS.ASCEND.some(k => keysPressedRef.current[k]);
+        const descend = KEYS.DESCEND.some(k => keysPressedRef.current[k]);
+        if (ascend) targetFlightAltitudeRef.current = Math.min(650, targetFlightAltitudeRef.current + 180 * dt);
+        if (descend) targetFlightAltitudeRef.current = Math.max(15, targetFlightAltitudeRef.current - 180 * dt);
+      }
+
+      // Real-time smooth animation angle for Cockpit Steering Wheel
+      let targetSteerAngle = 0;
+      if (steeringLeft) targetSteerAngle = -85;
+      else if (steeringRight) targetSteerAngle = 85;
+
+      steerAngleRef.current += (targetSteerAngle - steerAngleRef.current) * Math.min(1, 16 * dt);
+
+      if (steeringWheelRef.current) {
+        steeringWheelRef.current.style.transform = `rotate(${steerAngleRef.current}deg)`;
+      }
+      if (wheelGearRef.current) {
+        wheelGearRef.current.textContent = String(gearRef.current);
+      }
+      if (wheelSpeedRef.current) {
+        wheelSpeedRef.current.textContent = String(Math.round(newSpeed));
+      }
+      if (wheelRpmRef.current) {
+        wheelRpmRef.current.textContent = String(Math.round(rmpRef.current));
+      }
+
+      // Removed artificial centrifugal lateral drag that forced car sideways based on track curves.
+      // Car trajectory is determined purely by player steering, giving the player total control!
+
+      // Vast open landscape exploration limits (terrain field is 21,000 units wide)
+      // Never force the car into the track! Soft boundary at the outer horizon limit
+      const maxFieldLimit = 14.5; // ~19,300 units wide open landscape
+      if (playerXRef.current < -maxFieldLimit) playerXRef.current = -maxFieldLimit;
+      if (playerXRef.current > maxFieldLimit) playerXRef.current = maxFieldLimit;
 
       // Drive longitudinal coordinates forward
       trackPositionRef.current += (newSpeed / 3.6) * 100 * dt; // Convert speed in km/h to meters per second
@@ -1414,15 +1238,23 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         tireScreechGainNodeRef.current.gain.setValueAtTime(isScreeching ? 0.06 : 0, audioContextRef.current.currentTime);
       }
 
-      // Track boundaries checks (Wall Crashing)
-      const hitWallsLeft = playerXRef.current < -1.75;
-      const hitWallsRight = playerXRef.current > 1.75;
-      
-      if ((hitWallsLeft || hitWallsRight) && newSpeed > 120) {
-        // Dramatic speed retardation and shake
-        speedRef.current = Math.max(30, newSpeed - 120);
-        playerXRef.current = hitWallsLeft ? -1.6 : 1.6;
-        requestCrewChiefRadio("crashed");
+      // Track boundaries (Wall Scrapes) - sparks, dust & suspension recoil along guardrail!
+      const barrierLane = currentTrack.id === "bathurst" ? 1.48 : 1.75;
+      if (!isFlyingActive && Math.abs(Math.abs(playerXRef.current) - barrierLane) < 0.11 && newSpeed > 75) {
+        const nowScrape = Date.now();
+        if (nowScrape - lastBarrierScrapeRef.current > 75) {
+          lastBarrierScrapeRef.current = nowScrape;
+          const wallSide = Math.sign(playerXRef.current) || 1;
+          const frame = getWorldTrackFrame(trackPositionRef.current, playerXRef.current + wallSide * 0.08);
+          if (frame && collisionFXRef.current) {
+            frame.pos.y += 32;
+            const inward = frame.rightDir.clone().multiplyScalar(-wallSide);
+            collisionFXRef.current.spawnBarrierScrape(frame.pos, inward, frame.forwardDir, newSpeed);
+          }
+          triggerImpactImpulse(playerImpactRef.current, -wallSide, 0.55, 0.35);
+          cameraJoltRef.current = Math.max(cameraJoltRef.current, 6);
+          setScreenShakeAmount(7);
+        }
       }
 
       // 2. SECTORS AND LAP TRIGGERS
@@ -1480,17 +1312,23 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       aiDrivers.forEach(ai => {
         if (ai.finished) return;
 
+        const aiSegIdx = segmentsRef.current && segmentsRef.current.length > 0
+          ? Math.floor(ai.position / segmentLength) % segmentsRef.current.length
+          : -1;
+        const aiSegment = aiSegIdx >= 0 ? segmentsRef.current[aiSegIdx] : null;
+
         // Base speed matching track difficulty curve complexity
-        let curveFactor = activeSegment ? Math.abs(activeSegment.curve) : 0;
+        let curveFactor = aiSegment ? Math.abs(aiSegment.curve) : 0;
         let aiMaxSpeed = (1 - curveFactor * 0.12) * currentCar.maxSpecs.topSpeed * ai.difficulty * 0.82;
         
         // accelerate towards limits
         ai.speed += (aiMaxSpeed - ai.speed) * 0.15 * dt * 50;
         ai.position += (ai.speed / 3.6) * 100 * dt;
         
-        // AI steering racing line shift of lanes on curves
-        if (activeSegment) {
-          ai.lane = -activeSegment.curve * 0.4; // lean to inside of curve
+        // Smooth AI racing line shift into/out of curves instead of sudden snapping
+        if (aiSegment) {
+          const targetAiLane = THREE.MathUtils.clamp(-aiSegment.curve * 0.36, -0.82, 0.82);
+          ai.lane += (targetAiLane - ai.lane) * Math.min(1, 2.2 * dt);
         }
 
         // Loop laps or check if AI finished
@@ -1505,7 +1343,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       // 3b. CAR-ON-CAR CLASH DYNAMICS SIMULATOR
       if (isPlaying && !isCountdown) {
         const pProgress = trackPositionRef.current;
-        aiDrivers.forEach((ai) => {
+        aiDrivers.forEach((ai, aiIdx) => {
           if (ai.finished) return;
           
           const dPos = pProgress - ai.position;
@@ -1525,14 +1363,16 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
               playerXRef.current += pushSign * laneOverlap * 0.72;
               ai.lane -= pushSign * laneOverlap * 0.72;
               
-              // Ensure physical track lanes constraints
-              playerXRef.current = Math.max(-2.2, Math.min(2.2, playerXRef.current));
+              // Ensure physical track lane constraints for AI, wide landscape for player
+              playerXRef.current = Math.max(-14.5, Math.min(14.5, playerXRef.current));
               ai.lane = Math.max(-1.8, Math.min(1.8, ai.lane));
               
               // Kinetic momentum deceleration drop
               const preSpeed = speedRef.current;
               const collisionPenalty = Math.max(12, Math.min(55, preSpeed * 0.16));
               speedRef.current = Math.max(20, preSpeed - collisionPenalty);
+              const impactStrength = Math.max(0.65, Math.min(1.85, collisionPenalty / 26));
+              const frontBack = dPos < 0 ? 1 : -1;
               
               // Transfer speed to the rammed vehicle
               ai.speed = Math.max(45, ai.speed + (dPos < 0 ? 15 : -10));
@@ -1540,16 +1380,30 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
               // Play immersive grinding impact crunch sound
               playClashSynthAudio();
               
-              // Spawn orange sparkling fire sparks right onto the tarmac
-              spawn3DClashSparks(ai.position, ai.lane);
+              // Spawn layered 3D collision animation (flash, shockwave, sparks, debris, smoke) at midpoint
+              const contactZ = (pProgress + ai.position) * 0.5;
+              const contactLane = (playerXRef.current + ai.lane) * 0.5;
+              spawn3DClashSparks(contactZ, contactLane, impactStrength, pushSign, ai.color);
               
-              // HUD notification & screen shake triggers
+              // Physical recoil, suspension hop, roll & yaw fishtail on BOTH vehicles!
+              triggerImpactImpulse(playerImpactRef.current, pushSign, impactStrength, frontBack);
+              const aiSpring = aiImpactsRef.current[aiIdx];
+              if (aiSpring) {
+                triggerImpactImpulse(aiSpring, -pushSign, impactStrength * 1.15, -frontBack);
+              }
+              
+              // Smooth 3D camera jolt, FOV punch & brief crimson edge flash
+              cameraJoltRef.current = Math.min(28, 13 * impactStrength);
+              cameraFovPunchRef.current = Math.min(9, 4.5 * impactStrength);
+              impactFlashOpacityRef.current = Math.min(0.42, 0.24 * impactStrength);
+              
+              // HUD notification & subtle shake trigger
               setActiveClashInfo({
                 opponentName: ai.name,
                 severity: Math.round(collisionPenalty),
                 time: now
               });
-              setScreenShakeAmount(15);
+              setScreenShakeAmount(Math.min(18, Math.round(10 * impactStrength)));
               
               // Trigger pit wall audio telemetry criticism
               requestCrewChiefRadio("crashed");
@@ -1598,31 +1452,63 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       const scene = threeSceneRef.current;
       const camera = threeCameraRef.current;
       const playerCar = threePlayerCarRef.current;
+      const segments = segmentsRef.current;
       
-      if (points && renderer && scene && camera && playerCar) {
-        const segments = segmentsRef.current;
-        
-        // 4a. Update Player Car 3D position
-        const pIdx = Math.floor(trackPositionRef.current / segmentLength) % segments.length;
-        const pRatio = (trackPositionRef.current % segmentLength) / segmentLength;
-        const pCurrent = points[pIdx];
-        const pNext = points[(pIdx + 1) % segments.length];
-        if (pCurrent && pNext) {
-          const forwardDir = new THREE.Vector3().subVectors(pNext, pCurrent).normalize();
+      if (renderer && scene && camera) {
+        if (points && playerCar && segments && segments.length > 0) {
+          // 4a. Update Player Car 3D position
+        const lenSeg = segments.length;
+        const pIdx = ((Math.floor(trackPositionRef.current / segmentLength) % lenSeg) + lenSeg) % lenSeg;
+        const pRatio = ((trackPositionRef.current % segmentLength) + segmentLength) % segmentLength / segmentLength;
+        const getWrappedPt = (idx: number) => {
+          const w = ((idx % lenSeg) + lenSeg) % lenSeg;
+          const lapOff = Math.floor(idx / lenSeg);
+          const bp = points[w];
+          if (!bp) return null;
+          if (lapOff === 0) return bp;
+          const cp = bp.clone();
+          cp.z += lapOff * lenSeg * segmentLength;
+          return cp;
+        };
+        const pCurrent = getWrappedPt(pIdx);
+        const pNext = getWrappedPt(pIdx + 1);
+        const pPrev2 = getWrappedPt(pIdx - 2);
+        const pNext3 = getWrappedPt(pIdx + 3);
+        if (pCurrent && pNext && pPrev2 && pNext3) {
+          // Smooth chord tangent avoids micro-snaps across segment boundaries
+          const forwardDir = new THREE.Vector3().subVectors(pNext3, pPrev2).normalize();
           const rightDir = new THREE.Vector3().crossVectors(forwardDir, new THREE.Vector3(0, 1, 0)).normalize();
-          
+          // True vehicle heading direction with smooth yaw steering
+          const headingDir = forwardDir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), carYawAngleRef.current);
           const player3DPos = new THREE.Vector3().lerpVectors(pCurrent, pNext, pRatio);
           const carLateralOffset = playerXRef.current * roadWidth * 1.05;
           player3DPos.addScaledVector(rightDir, carLateralOffset);
+
+          const isFlying = !!(currentCar.isFlyingCar && isFlightModeRef.current);
+          const targetAltitude = isFlying ? targetFlightAltitudeRef.current : 0;
+          flightAltitudeRef.current += (targetAltitude - flightAltitudeRef.current) * Math.min(1, 6 * dt);
+          setFlightAltDisplay(Math.round(flightAltitudeRef.current));
+
+          const hoverBob = isFlying ? Math.sin((time / 1000) * 3.5) * 6 : 0;
+          // Step player suspension impact spring for recoil, wobble & bounce animation
+          const pImpact = playerImpactRef.current;
+          stepImpactSpring(pImpact, dt);
+          player3DPos.y += flightAltitudeRef.current + hoverBob + Math.max(-4, pImpact.bounceY * 0.55);
           
           playerCar.position.copy(player3DPos);
-          playerCar.lookAt(new THREE.Vector3().addVectors(player3DPos, forwardDir));
+          playerCar.lookAt(new THREE.Vector3().addVectors(player3DPos, headingDir));
           
-          // Steering lean/roll visual effect
-          let steerRotation = 0;
-          if (steeringLeft) steerRotation = 0.045;
-          if (steeringRight) steerRotation = -0.045;
-          playerCar.rotation.z = steerRotation;
+          // Steering lean/roll + collision impact recoil applied to carModel child
+          const carModel = playerCar.getObjectByName("carModel");
+          if (carModel) {
+            let steerRotation = 0;
+            if (steeringLeft) steerRotation = -0.045;
+            if (steeringRight) steerRotation = 0.045;
+            const baseRoll = isFlying ? steerRotation * 3.2 : steerRotation;
+            carModel.rotation.z = baseRoll + pImpact.roll * 0.55;
+            carModel.rotation.x = pImpact.pitch * 0.35;
+            carModel.rotation.y = pImpact.yaw * 0.42;
+          }
 
           // Update sun light position relative to tracking player coordinates for crisp soft shadow projection
           const sunLight = threeSunLightRef.current;
@@ -1649,11 +1535,47 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
                 wGroup.rotation.y += (targetSteerY - wGroup.rotation.y) * 0.22;
               }
             });
+
+            // VTOL tilt, retractable delta wings, aura & thruster flares for flying car!
+            if (currentCar.isFlyingCar) {
+              const targetTilt = isFlightModeRef.current ? Math.PI / 2 : 0;
+              playerWheels.forEach((wGroup, idx) => {
+                const sign = idx % 2 === 0 ? 1 : -1;
+                wGroup.rotation.z += ((targetTilt * sign) - wGroup.rotation.z) * Math.min(1, 8 * dt);
+              });
+
+              threeTeslaCanardsRef.current.forEach((wing, idx) => {
+                const side = idx === 0 ? 1 : -1;
+                const targetX = side * (isFlightModeRef.current ? 1.02 : 0.62);
+                wing.position.x += (targetX - wing.position.x) * Math.min(1, 6 * dt);
+              });
+
+              if (threeTeslaAuraRef.current) {
+                const auraS = isFlightModeRef.current ? 1.0 + Math.sin(time * 0.004) * 0.08 : 0.01;
+                threeTeslaAuraRef.current.scale.setScalar(auraS);
+              }
+
+              // SpaceX Thruster plumes flare when throttle is held
+              threeTeslaThrusterPlumesRef.current.forEach(plume => {
+                const plumeScale = throttle ? (1.4 + Math.sin(time * 0.02) * 0.3) : 0.28;
+                plume.scale.set(plumeScale * 0.85, plumeScale * 0.85, plumeScale * (throttle ? 1.35 : 0.55));
+                (plume.material as THREE.MeshBasicMaterial).opacity = throttle ? 0.92 : 0.25;
+              });
+
+              // Keep ground contact shadow plate on tarmac
+              const shPlate = threePlayerShadowRef.current;
+              if (shPlate) {
+                shPlate.position.y = -flightAltitudeRef.current - hoverBob + 1.2;
+                const shScale = 90 * (1.0 + (flightAltitudeRef.current / 75) * 0.35);
+                shPlate.scale.set(shScale, shScale, shScale);
+                (shPlate.material as THREE.MeshBasicMaterial).opacity = Math.max(0.16, 0.72 - (flightAltitudeRef.current / 75) * 0.45);
+              }
+            }
           }
           
           // LED brake lamps glow toggle
           if (threeBrakeRefs.current.length > 0) {
-            const glowColor = brake ? "#ff1111" : "#770000";
+            const glowColor = brake ? "#ff2222" : "#990b0b";
             threeBrakeRefs.current.forEach(mesh => {
               if (mesh && mesh.material) {
                 (mesh.material as THREE.MeshBasicMaterial).color.set(glowColor);
@@ -1668,8 +1590,12 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
               const aiIdx = Math.floor(ai.position / segmentLength) % segments.length;
               const aiRatio = (ai.position % segmentLength) / segmentLength;
               const aiCurrent = points[aiIdx];
-              const aiNext = points[(aiIdx + 1) % segments.length];
+              let aiNext = points[(aiIdx + 1) % segments.length];
               if (aiCurrent && aiNext) {
+                if (aiIdx === segments.length - 1) {
+                  aiNext = aiNext.clone();
+                  aiNext.z += segments.length * segmentLength;
+                }
                 const aiForward = new THREE.Vector3().subVectors(aiNext, aiCurrent).normalize();
                 const aiRight = new THREE.Vector3().crossVectors(aiForward, new THREE.Vector3(0, 1, 0)).normalize();
                 
@@ -1677,8 +1603,19 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
                 const aiLateralOffset = ai.lane * roadWidth * 1.05;
                 ai3DPos.addScaledVector(aiRight, aiLateralOffset);
                 
+                const aiImpact = aiImpactsRef.current[idx];
+                if (aiImpact) stepImpactSpring(aiImpact, dt);
+                if (aiImpact) {
+                  ai3DPos.y += Math.max(-4, aiImpact.bounceY * 0.6);
+                }
                 aiCGroup.position.copy(ai3DPos);
                 aiCGroup.lookAt(new THREE.Vector3().addVectors(ai3DPos, aiForward));
+                const aiModel = aiCGroup.getObjectByName("aiModel");
+                if (aiModel && aiImpact) {
+                  aiModel.rotation.z = aiImpact.roll * 0.65;
+                  aiModel.rotation.x = aiImpact.pitch * 0.4;
+                  aiModel.rotation.y = aiImpact.yaw * 0.5;
+                }
 
                 // AI opponent wheels spin & realistic dynamic turning steering angles!
                 const aiWheelsList = threeAIWheelsRef.current;
@@ -1706,36 +1643,71 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
           
           // 4c. Interactive chase / cabin / bumper camera rigger positions
           if (cameraView === "chase") {
-            const cameraOffset = new THREE.Vector3()
-              .copy(forwardDir)
-              .multiplyScalar(-580)
-              .add(new THREE.Vector3(0, 230, 0));
-            const targetCamPos = new THREE.Vector3().addVectors(player3DPos, cameraOffset);
-            camera.position.lerp(targetCamPos, 0.45);
-            camera.lookAt(new THREE.Vector3().addVectors(player3DPos, forwardDir.clone().multiplyScalar(1500)));
+            const dist = isFlying ? 420 : 360;
+            const height = isFlying ? 220 : 180;
+            const camHeading = headingDir.clone().normalize();
+            const targetCamPos = player3DPos.clone().sub(camHeading.multiplyScalar(dist));
+            targetCamPos.y += height;
+            
+            // Bypass camera position lerping back across the full map duration to prevent wild visual jump during wrap-around transitions
+            const targetLookAt = new THREE.Vector3(player3DPos.x, player3DPos.y + (isFlying ? 35 : 45), player3DPos.z);
+            if (!cameraLookTargetRef.current || camera.position.distanceTo(targetCamPos) > totalTrackLengthZ * 0.4) {
+              camera.position.copy(targetCamPos);
+              cameraLookTargetRef.current = targetLookAt.clone();
+            } else {
+              // Frame-rate-independent exponential smoothing for silky chase-cam transitions
+              const posLerp = 1 - Math.exp(-8.5 * dt);
+              const lookLerp = 1 - Math.exp(-12 * dt);
+              camera.position.lerp(targetCamPos, posLerp);
+              cameraLookTargetRef.current.lerp(targetLookAt, lookLerp);
+            }
+            camera.lookAt(cameraLookTargetRef.current);
           } else if (cameraView === "cockpit") {
-            const cameraOffset = new THREE.Vector3()
-              .copy(forwardDir)
-              .multiplyScalar(12)
-              .add(new THREE.Vector3(0, 95, 0));
+            const cameraOffset = headingDir.clone().multiplyScalar(12).add(new THREE.Vector3(0, 95, 0));
             const targetCamPos = new THREE.Vector3().addVectors(player3DPos, cameraOffset);
             camera.position.copy(targetCamPos);
-            camera.lookAt(new THREE.Vector3().addVectors(player3DPos, forwardDir.clone().multiplyScalar(1500)).add(new THREE.Vector3(0, -50, 0)));
+            camera.lookAt(new THREE.Vector3().addVectors(player3DPos, headingDir.clone().multiplyScalar(1500)).add(new THREE.Vector3(0, -40, 0)));
           } else {
-            // Hood POV Look straight down the track
-            const cameraOffset = new THREE.Vector3()
-              .copy(forwardDir)
-              .multiplyScalar(170)
-              .add(new THREE.Vector3(0, 58, 0));
+            // Hood POV Look in car heading direction
+            const cameraOffset = headingDir.clone().multiplyScalar(170).add(new THREE.Vector3(0, 58, 0));
             const targetCamPos = new THREE.Vector3().addVectors(player3DPos, cameraOffset);
             camera.position.copy(targetCamPos);
-            camera.lookAt(new THREE.Vector3().addVectors(player3DPos, forwardDir.clone().multiplyScalar(1500)));
+            camera.lookAt(new THREE.Vector3().addVectors(player3DPos, headingDir.clone().multiplyScalar(1500)));
           }
           
+          // Smooth 3D camera impact jolt & dynamic FOV punch
+          if (cameraJoltRef.current > 0.05) {
+            const j = cameraJoltRef.current;
+            camera.position.x += (Math.random() - 0.5) * j * 1.4;
+            camera.position.y += (Math.random() - 0.5) * j * 1.1;
+            cameraJoltRef.current = Math.max(0, j - dt * 42);
+          }
+          const targetFov = 52 + cameraFovPunchRef.current;
+          if (Math.abs(camera.fov - targetFov) > 0.05) {
+            camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 16);
+            camera.updateProjectionMatrix();
+          }
+          cameraFovPunchRef.current = Math.max(0, cameraFovPunchRef.current - dt * 18);
+
+          // Update crimson edge impact vignette flash directly via DOM ref (no React re-render)
+          if (impactFlashElRef.current) {
+            if (impactFlashOpacityRef.current > 0.01) {
+              impactFlashElRef.current.style.opacity = impactFlashOpacityRef.current.toFixed(3);
+              impactFlashOpacityRef.current = Math.max(0, impactFlashOpacityRef.current - dt * 1.65);
+            } else {
+              impactFlashElRef.current.style.opacity = "0";
+            }
+          }
+
           // Align 3D sky group cleanly with moving camera coordinate for infinite parallax sky mapping!
           const skyGroup = threeSkyGroupRef.current;
           if (skyGroup) {
             skyGroup.position.copy(camera.position);
+          }
+
+          // Update layered 3D collision effects (flash, shockwave, sparks, debris, smoke)
+          if (collisionFXRef.current) {
+            collisionFXRef.current.update(dt);
           }
 
           // Update active 3D car clash spark groups!
@@ -1787,24 +1759,25 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
               }
             }
           }
-          
-          // Render the high fidelity 3D viewport
-          renderer.render(scene, camera);
         }
       }
+      
+      // Render the high fidelity 3D viewport
+      renderer.render(scene, camera);
+    }
 
-      animId = requestAnimationFrame(loop);
-    };
+    animId = requestAnimationFrame(loop);
+  };
 
     animId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(animId);
-  }, [isPlaying, isCountdown, cameraView, currentCar, currentTrack, transmissionMode, speedRecord, isMuted, currentSector]);
+  }, [isPlaying, isCountdown, cameraView, currentCar, currentTrack, transmissionMode, isMuted, currentSector]);
 
   return (
     <div className="relative w-full h-screen bg-[#070b10] text-white select-none overflow-hidden">
       
       {/* Simulation Master Header Panel (Floating Dynamic Island HUD) */}
-      <div className="absolute top-6 left-1/2 transform -translate-x-1/2 w-[calc(100%-48px)] lg:w-[calc(100%-720px)] max-w-xl z-25 flex items-center justify-between px-5 py-2.5 bg-[#070a0f]/85 backdrop-blur-md rounded-xl border border-slate-800/80 shadow-2xl">
+      <div className="absolute top-6 left-1/2 transform -translate-x-1/2 w-[calc(100%-48px)] lg:w-[calc(100%-720px)] max-w-xl z-25 flex items-center justify-between px-5 py-2.5 bg-[#070a0f]/35 backdrop-blur-md rounded-xl border border-slate-800/50 shadow-2xl">
         <div className="flex items-center gap-2">
           <div className="p-1.5 rounded-lg bg-red-600/10 text-red-500 border border-red-500/20 shrink-0">
             <Award className="w-4 h-4" />
@@ -1815,7 +1788,60 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
+          {currentCar.isFlyingCar && (
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => {
+                  setIsFlightMode(m => {
+                    const next = !m;
+                    isFlightModeRef.current = next;
+                    targetFlightAltitudeRef.current = next ? 80 : 0;
+                    return next;
+                  });
+                }}
+                className={`px-3 py-1 rounded-md text-[10px] font-mono font-bold border transition flex items-center gap-1.5 cursor-pointer ${
+                  isFlightMode 
+                    ? "bg-cyan-950/90 border-cyan-400 text-cyan-300 shadow-[0_0_12px_rgba(6,182,212,0.4)]" 
+                    : "bg-slate-900 border-slate-700 hover:bg-slate-800 text-slate-300"
+                }`}
+                title="Toggle VTOL Flight Mode (Shortcut: F)"
+              >
+                <Rocket className={`w-3.5 h-3.5 ${isFlightMode ? "text-cyan-400 animate-pulse" : "text-slate-400"}`} />
+                <span>FLIGHT: <span className={isFlightMode ? "text-cyan-400" : "text-slate-400"}>{isFlightMode ? "VTOL" : "GROUND"}</span> [F]</span>
+              </button>
+
+              {isFlightMode && (
+                <div className="flex items-center gap-1 bg-cyan-950/80 border border-cyan-500/40 px-2 py-0.5 rounded text-[10px] font-mono text-cyan-300">
+                  <span>ALT: {flightAltDisplay}m</span>
+                  <button
+                    onClick={() => { targetFlightAltitudeRef.current = Math.min(650, targetFlightAltitudeRef.current + 35); }}
+                    className="px-1 py-0.5 bg-cyan-900/60 hover:bg-cyan-800 rounded font-bold text-white text-[9px] cursor-pointer"
+                    title="Climb (Shortcut: E)"
+                  >
+                    ▲ E
+                  </button>
+                  <button
+                    onClick={() => { targetFlightAltitudeRef.current = Math.max(15, targetFlightAltitudeRef.current - 35); }}
+                    className="px-1 py-0.5 bg-cyan-900/60 hover:bg-cyan-800 rounded font-bold text-white text-[9px] cursor-pointer"
+                    title="Descend (Shortcut: Q)"
+                  >
+                    ▼ Q
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <button
+            onClick={() => { isRejoiningTrackRef.current = true; }}
+            className="px-2.5 py-1 rounded-md text-[10px] font-mono font-bold border transition bg-slate-900 border-slate-700 hover:bg-slate-800 text-slate-200 cursor-pointer flex items-center gap-1"
+            title="Smoothly steer back to track centerline (Shortcut: R)"
+          >
+            <RotateCcw className="w-3 h-3 text-amber-400" />
+            <span className="hidden sm:inline">TRACK [R]</span>
+          </button>
+
           <button
             onClick={() => setTransmissionMode(m => m === "Auto" ? "Manual" : "Auto")}
             className="px-2.5 py-1 rounded-md text-[10px] font-mono font-bold border transition bg-slate-900 border-slate-700 hover:bg-slate-800 text-slate-200 cursor-pointer"
@@ -1843,7 +1869,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       <div className="absolute inset-0 w-full h-full overflow-hidden">
         
         {/* Left Hand: Sector Times, Competitors list (Floating Overlay) */}
-        <div className="absolute left-6 top-6 bottom-6 w-80 z-10 bg-[#070a0f]/85 backdrop-blur-md border border-slate-800/80 p-5 rounded-xl flex flex-col gap-5 overflow-y-auto hidden lg:flex pointer-events-auto shadow-2xl">
+        <div className="absolute left-6 top-6 bottom-6 w-80 z-10 bg-[#070a0f]/35 backdrop-blur-md border border-slate-800/50 p-5 rounded-xl flex flex-col gap-5 overflow-y-auto hidden lg:flex pointer-events-auto shadow-2xl">
           
           {/* Race Leaderboard */}
           <div className="flex flex-col gap-3">
@@ -1878,7 +1904,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
           </div>
 
           {/* Sector Times Split Panel */}
-          <div className="bg-slate-900/50 rounded-xl border border-slate-800/80 p-4 mt-auto">
+          <div className="bg-slate-900/20 rounded-xl border border-slate-800/80 p-4 mt-auto">
             <h3 className="text-xs font-bold tracking-widest text-slate-400 uppercase mb-3 flex items-center gap-2">
               <Sparkles className="w-3.5 h-3.5 text-blue-400" /> TIMING CHAINS (LAP {lapCountRef.current}/{totalLaps})
             </h3>
@@ -1929,14 +1955,24 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
 
             {/* Canvas Target Element */}
             <canvas
+              key={currentTrack.id}
               ref={canvasRef}
               width={750}
               height={500}
-              className="w-full h-full object-cover block"
+              className="w-full h-full object-cover block animate-view-fade"
               style={{
                 transform: screenShakeAmount > 0 
                   ? `translate(${(Math.random() - 0.5) * screenShakeAmount}px, ${(Math.random() - 0.5) * screenShakeAmount}px)`
                   : 'none'
+              }}
+            />
+
+            {/* Crimson impact vignette flash (animated via ref inside RAF loop) */}
+            <div
+              ref={impactFlashElRef}
+              className="pointer-events-none absolute inset-0 z-10 opacity-0"
+              style={{
+                background: "radial-gradient(circle, rgba(239,68,68,0) 48%, rgba(220,38,38,0.82) 100%)",
               }}
             />
 
@@ -1950,6 +1986,26 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
                 <span className="text-[10px] font-mono font-bold tracking-wider text-yellow-400 bg-black/80 px-2 py-0.5 rounded">
                   IMPEDING COLLISION PENALTY: -{activeClashInfo.severity} KM/H
                 </span>
+              </div>
+            )}
+
+            {/* Dynamic Off-Track / Flight Airspace Freedom Banner */}
+            {isPlaying && isOffTrack && (
+              <div id="offroad-hud-banner" className="absolute top-[22%] left-1/2 transform -translate-x-1/2 z-20 flex items-center gap-2.5 px-4 py-2 rounded-xl bg-slate-950/85 border border-emerald-500/50 text-emerald-300 shadow-2xl backdrop-blur-md font-mono text-xs">
+                <Compass className="w-4 h-4 text-emerald-400 animate-pulse" />
+                <span className="font-bold">
+                  {isFlightMode ? "VTOL AIRSPACE FREEDOM (UNCONSTRAINED)" : "OPEN-TERRAIN OFF-ROAD FREEDOM"}
+                </span>
+                <span className="text-[10px] text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-700">
+                  {Math.round(Math.abs(playerXRef.current) * 35)}m from track
+                </span>
+                <button
+                  onClick={() => { isRejoiningTrackRef.current = true; }}
+                  className="px-2 py-0.5 rounded bg-emerald-600/80 hover:bg-emerald-500 text-white font-bold text-[10px] uppercase cursor-pointer transition shadow"
+                  title="Smoothly steer back to track centerline"
+                >
+                  Rejoin Track [R]
+                </button>
               </div>
             )}
 
@@ -1967,7 +2023,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
 
             {/* Crew Chief Radio Alerts Overlay */}
             {isPlaying && (
-              <div className="absolute top-24 left-4 right-4 lg:left-1/2 lg:transform lg:-translate-x-1/2 lg:w-[calc(100%-720px)] max-w-xl bg-slate-950/85 border border-slate-800/80 backdrop-blur-md rounded-xl p-3.5 shadow-xl flex items-start gap-3 z-10">
+              <div className="absolute top-24 left-4 right-4 lg:left-1/2 lg:transform lg:-translate-x-1/2 lg:w-[calc(100%-720px)] max-w-xl bg-slate-950/35 border border-slate-800/50 backdrop-blur-md rounded-xl p-3.5 shadow-xl flex items-start gap-3 z-10">
                 <div className={`p-2 rounded-lg ${radioActive ? "bg-red-500/20 text-red-500 animate-pulse border border-red-400/30" : "bg-slate-800/50 text-slate-400"} transition`}>
                   <Radio className="w-5 h-5" />
                 </div>
@@ -1988,9 +2044,150 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
               </div>
             )}
 
+            {/* F1 / GT Cockpit Dashboard & Animated Steering Wheel Overlay */}
+            {cameraView === "cockpit" && (
+              <div className="absolute inset-0 pointer-events-none z-20 flex flex-col justify-end overflow-hidden">
+                {/* Windshield A-Pillar accents for cockpit framing */}
+                <div className="absolute top-0 left-0 bottom-0 w-12 sm:w-20 bg-gradient-to-r from-black/85 via-slate-950/60 to-transparent border-r border-slate-800/30" />
+                <div className="absolute top-0 right-0 bottom-0 w-12 sm:w-20 bg-gradient-to-l from-black/85 via-slate-950/60 to-transparent border-l border-slate-800/30" />
+
+                {/* Dashboard Cowl Base */}
+                <div className="absolute bottom-0 left-0 right-0 h-28 sm:h-36 bg-gradient-to-t from-black via-slate-950/95 to-transparent border-t border-slate-800/40 shadow-2xl" />
+
+                {/* F1 Steering Wheel Assembly */}
+                <div className="relative mx-auto mb-[-25px] sm:mb-[-15px] w-[300px] sm:w-[400px] md:w-[460px] h-[210px] sm:h-[260px] flex items-center justify-center">
+                  
+                  {/* Rotating Wheel Frame Container */}
+                  <div
+                    ref={steeringWheelRef}
+                    className="relative w-full h-full bg-[#0d111a] rounded-[44px] border-4 border-slate-800 shadow-[0_20px_50px_rgba(0,0,0,0.9)] flex flex-col items-center justify-between p-3 sm:p-4 overflow-hidden origin-[50%_75%]"
+                    style={{
+                      backgroundImage: "radial-gradient(circle at 50% 50%, #1a2333 0%, #090d16 100%)",
+                    }}
+                  >
+                    {/* Left Paddle Shifter (-) */}
+                    <div className="absolute top-6 left-1 w-9 h-24 bg-slate-800 rounded-l-2xl border-l-2 border-red-500/80 shadow-lg transform -rotate-6 flex items-center justify-center text-xs font-mono font-bold text-slate-300">
+                      -
+                    </div>
+                    {/* Right Paddle Shifter (+) */}
+                    <div className="absolute top-6 right-1 w-9 h-24 bg-slate-800 rounded-r-2xl border-r-2 border-emerald-500/80 shadow-lg transform rotate-6 flex items-center justify-center text-xs font-mono font-bold text-slate-300">
+                      +
+                    </div>
+
+                    {/* Leather Grips Left/Right */}
+                    <div className="absolute top-0 bottom-0 left-0 w-11 sm:w-14 bg-gradient-to-r from-neutral-900 via-neutral-800 to-neutral-950 rounded-l-[40px] border-r-2 border-slate-700/60 flex flex-col justify-between py-5 items-center">
+                      <div className="w-1.5 h-10 bg-red-600/90 rounded-full" />
+                      <div className="w-1.5 h-10 bg-slate-700/80 rounded-full" />
+                    </div>
+                    <div className="absolute top-0 bottom-0 right-0 w-11 sm:w-14 bg-gradient-to-l from-neutral-900 via-neutral-800 to-neutral-950 rounded-r-[40px] border-l-2 border-slate-700/60 flex flex-col justify-between py-5 items-center">
+                      <div className="w-1.5 h-10 bg-emerald-600/90 rounded-full" />
+                      <div className="w-1.5 h-10 bg-slate-700/80 rounded-full" />
+                    </div>
+
+                    {/* Top Shift Lights Bar (RPM sequential LEDs) */}
+                    <div className="w-full max-w-[220px] sm:max-w-[280px] h-5 sm:h-6 bg-slate-950 rounded-full border border-slate-800 flex items-center justify-between px-2.5 z-10 shadow-inner">
+                      {Array.from({ length: 10 }).map((_, idx) => {
+                        const currentRpm = isPlaying ? rmpRef.current : 0;
+                        const ratio = currentRpm / 9000;
+                        const threshold = (idx + 1) / 10;
+                        const isActive = ratio >= threshold;
+                        let colorClass = "bg-slate-850";
+                        if (isActive) {
+                          if (idx < 4) colorClass = "bg-emerald-500 shadow-[0_0_8px_#10b981]";
+                          else if (idx < 7) colorClass = "bg-yellow-400 shadow-[0_0_8px_#facc15]";
+                          else colorClass = "bg-red-600 animate-pulse shadow-[0_0_10px_#dc2626]";
+                        }
+                        return (
+                          <div
+                            key={idx}
+                            className={`w-3 sm:w-3.5 h-3 sm:h-3.5 rounded-full transition-all duration-75 ${colorClass}`}
+                          />
+                        );
+                      })}
+                    </div>
+
+                    {/* Integrated OLED Digital Telemetry Display */}
+                    <div className="w-full max-w-[200px] sm:max-w-[260px] h-[80px] sm:h-[100px] bg-black/95 rounded-xl border-2 border-cyan-500/50 p-2 flex flex-col justify-between z-10 shadow-[0_0_15px_rgba(6,182,212,0.2)] font-mono">
+                      <div className="flex justify-between items-center text-[9px] sm:text-[10px] text-cyan-400 font-bold border-b border-cyan-900/60 pb-1">
+                        <span className="flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                          TELEMETRY
+                        </span>
+                        <span className="text-yellow-400">DRS READY</span>
+                      </div>
+
+                      <div className="flex justify-between items-center px-1">
+                        {/* Gear */}
+                        <div className="flex flex-col items-center">
+                          <span className="text-[8px] sm:text-[9px] text-slate-400 uppercase">GEAR</span>
+                          <span ref={wheelGearRef} className="text-xl sm:text-2xl font-black text-white glow-blue">
+                            {isPlaying ? gearRef.current : 1}
+                          </span>
+                        </div>
+
+                        {/* Speed */}
+                        <div className="flex flex-col items-center">
+                          <span className="text-[8px] sm:text-[9px] text-slate-400 uppercase">SPEED</span>
+                          <div className="flex items-baseline gap-0.5">
+                            <span ref={wheelSpeedRef} className="text-xl sm:text-2xl font-black text-red-500 glow-red">
+                              {isPlaying ? Math.round(speedRef.current) : 0}
+                            </span>
+                            <span className="text-[8px] text-slate-400">KM/H</span>
+                          </div>
+                        </div>
+
+                        {/* RPM */}
+                        <div className="flex flex-col items-center">
+                          <span className="text-[8px] sm:text-[9px] text-slate-400 uppercase">RPM</span>
+                          <span ref={wheelRpmRef} className="text-xs sm:text-sm font-bold text-emerald-400">
+                            {isPlaying ? Math.round(rmpRef.current) : 0}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Mode status bar */}
+                      <div className="flex justify-between text-[8px] sm:text-[9px] font-bold text-slate-400 bg-slate-900/90 px-1.5 py-0.5 rounded border border-slate-800">
+                        <span className="text-emerald-400">STRAT 1</span>
+                        <span className="text-cyan-300">{transmissionMode.toUpperCase()}</span>
+                        <span className="text-purple-400">MIX 3</span>
+                      </div>
+                    </div>
+
+                    {/* Wheel Control Buttons & Center F1 Badge */}
+                    <div className="w-full max-w-[220px] sm:max-w-[280px] flex justify-between items-center z-10 pt-1">
+                      {/* Left Dial Buttons */}
+                      <div className="flex gap-1">
+                        <div className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-red-600 border border-red-400 flex items-center justify-center text-[7px] font-bold text-white shadow">
+                          RAD
+                        </div>
+                        <div className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-yellow-500 border border-yellow-300 flex items-center justify-center text-[7px] font-bold text-black shadow">
+                          DRS
+                        </div>
+                      </div>
+
+                      {/* Center Brand Badge */}
+                      <div className="px-2 py-0.5 rounded bg-gradient-to-r from-red-600 to-red-800 text-white font-black text-[8px] sm:text-[9px] tracking-widest uppercase border border-red-500 shadow">
+                        F1 • PRO
+                      </div>
+
+                      {/* Right Dial Buttons */}
+                      <div className="flex gap-1">
+                        <div className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-blue-600 border border-blue-400 flex items-center justify-center text-[7px] font-bold text-white shadow">
+                          PIT
+                        </div>
+                        <div className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-emerald-600 border border-emerald-400 flex items-center justify-center text-[7px] font-bold text-white shadow">
+                          SOC
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Viewport Camera Changer Overlay */}
             {isPlaying && (
-              <div className="absolute bottom-6 left-1/2 transform -translate-x-1/2 flex gap-2 z-10 opacity-75 hover:opacity-100 transition duration-150">
+              <div className="absolute bottom-6 left-1/2 transform -translate-x-1/2 flex gap-2 z-30 opacity-75 hover:opacity-100 transition duration-150">
                 <button
                   onClick={() => setCameraView("chase")}
                   className={`p-2 rounded-lg border text-xs font-mono font-bold transition flex items-center gap-1.5 ${
@@ -2020,24 +2217,39 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
           </div>
 
         {/* Right Hand Side: Digital Dashboard Instrument console (Floating Overlay) */}
-        <div className="absolute right-6 top-6 bottom-6 w-80 z-10 bg-[#070a0f]/85 backdrop-blur-md border border-slate-800/80 p-5 rounded-xl flex flex-col justify-between hidden lg:flex pointer-events-auto shadow-2xl">
+        <div className="absolute right-6 top-6 bottom-6 w-80 z-10 bg-[#070a0f]/35 backdrop-blur-md border border-slate-800/50 p-5 rounded-xl flex flex-col justify-between hidden lg:flex pointer-events-auto shadow-2xl">
           
           {/* Driver guide instructions */}
-          <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800/80">
+          <div className="p-4 rounded-xl bg-slate-900/25 border border-slate-800/50">
             <h3 className="text-xs font-bold tracking-widest text-slate-400 uppercase mb-3 flex items-center gap-1.5">
               🎮 DRIVER TELEMETRY GUIDELINES
             </h3>
             <div className="flex flex-col gap-2.5 text-xs text-slate-400 leading-relaxed font-mono">
               <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">W</kbd> or <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">↑</kbd> is throttle accelerator.</p>
               <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">S</kbd> or <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">↓</kbd> is brake decelerator.</p>
-              <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">A</kbd> / <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">D</kbd> or <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">←</kbd> / <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">→</kbd> turns.</p>
+              <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">A</kbd> / <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">D</kbd> or <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">←</kbd> / <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">→</kbd> steer freely.</p>
+              <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">R</kbd> voluntarily rejoin track center.</p>
               <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">C</kbd> toggles cameras view.</p>
+
+              <div className="pt-2 border-t border-emerald-900/60 mt-0.5 text-emerald-300">
+                <p className="font-bold text-emerald-400 mb-0.5 flex items-center gap-1">🌐 TOTAL DRIVING FREEDOM</p>
+                <p className="text-[10px] text-emerald-200">No invisible walls or track snapping: explore open fields, cut corners, and roam anywhere across the terrain!</p>
+              </div>
               
               {transmissionMode === "Manual" && (
                 <div className="pt-2 border-t border-slate-800 mt-1 text-slate-300">
                   <p className="font-bold text-red-400 mb-1 flex items-center gap-1">⚠️ MANUAL GEARBOX ACTIVE</p>
                   <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">Shift</kbd> to change Gear UP.</p>
                   <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">Ctrl</kbd> or <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">X</kbd> to change Gear DOWN.</p>
+                </div>
+              )}
+
+              {currentCar.isFlyingCar && (
+                <div className="pt-2 border-t border-cyan-800/60 mt-1 text-cyan-300">
+                  <p className="font-bold text-cyan-400 mb-1 flex items-center gap-1"><Rocket className="w-3.5 h-3.5 text-cyan-400" /> VTOL FLIGHT CONTROLS</p>
+                  <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-cyan-500/50">F</kbd> toggles VTOL Flight Mode.</p>
+                  <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-cyan-500/50">E</kbd> / <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-cyan-500/50">Q</kbd> ascend & descend altitude.</p>
+                  <p className="text-[10px] text-cyan-200 mt-0.5">Soar high above barriers, mountains, and trees with zero drag!</p>
                 </div>
               )}
             </div>
@@ -2049,7 +2261,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
               ⚡ LIVE F1 INSTRUMENTS
             </h2>
 
-            <div className="p-4 rounded-xl bg-slate-900/90 border border-slate-800 flex flex-col gap-4 text-center">
+            <div className="p-4 rounded-xl bg-slate-900/15 border border-slate-850 flex flex-col gap-4 text-center">
               {/* Massive digital velocity meter */}
               <div className="flex flex-col">
                 <span className="text-4xl font-extrabold font-mono text-red-500 glow-red">
@@ -2092,19 +2304,44 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
 
               {/* Grid with Gear ratio and Lateral Gs */}
               <div className="grid grid-cols-2 gap-3 pt-2">
-                <div className="p-2 bg-slate-950 rounded-lg border border-slate-800">
+                <div className="p-2 bg-slate-950/25 rounded-lg border border-slate-850">
                   <p className="text-[10px] font-mono text-slate-400 uppercase">ACTIVE GEAR</p>
                   <p className="text-2xl font-bold font-mono text-slate-100 glow-blue">
                     {isPlaying ? gearRef.current : 1}
                   </p>
                 </div>
-                <div className="p-2 bg-slate-950 rounded-lg border border-slate-800">
+                <div className="p-2 bg-slate-950/25 rounded-lg border border-slate-850">
                   <p className="text-[10px] font-mono text-slate-400 uppercase">LATERAL G-FORCE</p>
                   <p className="text-base font-bold font-mono text-slate-100 mt-1">
                     {isPlaying ? (1.0 + (speedRef.current / currentCar.currentSpecs.topSpeed) * (currentCar.currentSpecs.grip - 1.0)).toFixed(2) : "0.00"} G
                   </p>
                 </div>
               </div>
+
+              {/* VTOL Altimeter & SpaceX Thruster Status */}
+              {currentCar.isFlyingCar && (
+                <div className="p-3 bg-cyan-950/40 rounded-xl border border-cyan-500/50 flex flex-col gap-1.5 text-left">
+                  <div className="flex justify-between items-center">
+                    <span className="text-[10px] font-mono font-bold text-cyan-400 uppercase flex items-center gap-1.5">
+                      <span className={`w-2 h-2 rounded-full ${isFlightMode ? "bg-cyan-400 animate-ping" : "bg-slate-600"}`} />
+                      VTOL ALTIMETER
+                    </span>
+                    <span className="text-xs font-mono font-black text-white">
+                      {isFlightMode ? `${((flightAltitudeRef.current || 70) / 5).toFixed(1)} M` : "GROUND"}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full bg-slate-850 rounded overflow-hidden flex">
+                    <div 
+                      className="h-full bg-cyan-400 transition-all duration-150" 
+                      style={{ width: isFlightMode ? "85%" : "0%" }}
+                    />
+                  </div>
+                  <div className="flex justify-between text-[9px] font-mono text-cyan-300/80">
+                    <span>{isFlightMode ? "ANTI-GRAV GLIDE: BYPASS" : "WHEELS DOWN"}</span>
+                    <span>SPACEX BOOST: READY</span>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

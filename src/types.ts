@@ -29,6 +29,8 @@ export interface Car {
   emoji: string;
   accentColor: string;
   description: string;
+  isFlyingCar?: boolean;
+  propulsionType?: "combustion" | "hybrid" | "spacex_thruster";
 }
 
 export interface Track {

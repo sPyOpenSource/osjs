@@ -278,6 +278,46 @@ export const INITIAL_CARS: Car[] = [
     emoji: "👑",
     accentColor: "#fbbf24",
     description: "The absolute speed king representing Koenigsegg's peak engineering. A 1600 HP light speed transmission designed specifically to shatter the 500 km/h barrier."
+  },
+  {
+    id: "tesla_flying_roadster",
+    name: "Cyber Roadster VTOL (Flight Edition)",
+    brand: "Tesla",
+    class: "R",
+    price: 1250000,
+    unlockedAtStreak: 0,
+    baseSpecs: {
+      topSpeed: 460,
+      acceleration: 1.1, // 0-100 in 1.1s via cold gas SpaceX rocket thrusters
+      braking: 19.0,     // retro-thrusters deceleration
+      grip: 3.10        // anti-grav vectoring
+    },
+    currentSpecs: {
+      topSpeed: 460,
+      acceleration: 1.1,
+      braking: 19.0,
+      grip: 3.10
+    },
+    maxSpecs: {
+      topSpeed: 560,
+      acceleration: 0.75,
+      braking: 13.5,
+      grip: 4.15
+    },
+    upgrades: {
+      engine: 0,
+      drivetrain: 0,
+      aerodynamics: 0,
+      tyres: 0
+    },
+    owned: true, // Unlocked right away so player can immediately test fly!
+    color: "#e2e8f0", // Cyber metallic platinum
+    shadowColor: "#00f0ff",
+    emoji: "🛸",
+    accentColor: "#00f0ff", // Electric Plasma Cyan
+    isFlyingCar: true,
+    propulsionType: "spacex_thruster",
+    description: "Equipped with the SpaceX sub-orbital rocket thruster package and VTOL tilt-rotor hover repulsors. Can lift directly into aerial flight mode, hovering above track tarmac and bypassing gravel traps with plasma rocket thrust!"
   }
 ];
 

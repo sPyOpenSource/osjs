@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { Car } from "../types";
-import { Volume2, VolumeX } from "lucide-react";
+import { buildCarModel } from "../utils/carModelBuilder";
+import { VolumeX, Rocket } from "lucide-react";
 
 interface Showroom3DProps {
   car: Car;
@@ -9,12 +11,25 @@ interface Showroom3DProps {
 
 export default function Showroom3D({ car }: Showroom3DProps) {
   const mountRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [isDragging, setIsDragging] = useState(false);
+  const canvasMountRef = useRef<HTMLDivElement>(null);
+  const isDraggingRef = useRef(false);
+  const [webglError, setWebglError] = useState(false);
   const previousMousePosition = useRef({ x: 0, y: 0 });
   const carGroupRef = useRef<THREE.Group | null>(null);
-  const wheelsRef = useRef<THREE.Mesh[]>([]);
-  const spoilerRef = useRef<THREE.Group | null>(null);
+  const wheelAssembliesRef = useRef<THREE.Group[]>([]);
+  const thrusterPlumesRef = useRef<THREE.Mesh[]>([]);
+  const canardWingsRef = useRef<THREE.Mesh[]>([]);
+  const auraRingRef = useRef<THREE.Mesh | null>(null);
+
+  // Flight mode toggle for flying cars
+  const [isFlightMode, setIsFlightMode] = useState<boolean>(() => car.isFlyingCar ?? false);
+  const isFlightModeRef = useRef<boolean>(car.isFlyingCar ?? false);
+
+  useEffect(() => {
+    const flight = car.isFlyingCar ?? false;
+    setIsFlightMode(flight);
+    isFlightModeRef.current = flight;
+  }, [car]);
 
   // Web Audio engine idle sound synthesizer state & refs
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -57,11 +72,20 @@ export default function Showroom3D({ car }: Showroom3DProps) {
     }
   };
 
+  const toggleFlightMode = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const next = !isFlightMode;
+    setIsFlightMode(next);
+    isFlightModeRef.current = next;
+  };
+
   // Synthesizer Audio Cycle Effect
   useEffect(() => {
-    const baseFreq = car.class === "S" ? 34 : car.class === "A" ? 40 : 31;
-    const harmonicFreq = baseFreq * 2;
-    const subBassFreq = Math.round(baseFreq * 0.85);
+    const isTesla = car.isFlyingCar || car.brand === "Tesla";
+    // Tesla uses high frequency electric turbine and SpaceX cold gas thruster resonance
+    const baseFreq = isTesla ? 82 : car.class === "S" ? 34 : car.class === "GT" ? 40 : 31;
+    const harmonicFreq = isTesla ? 245 : baseFreq * 2;
+    const subBassFreq = isTesla ? 55 : Math.round(baseFreq * 0.85);
 
     const setupAudio = () => {
       if (audioContextRef.current) return;
@@ -75,8 +99,9 @@ export default function Showroom3D({ car }: Showroom3DProps) {
         audioContextRef.current = ctx;
 
         const filter = ctx.createBiquadFilter();
-        filter.type = "lowpass";
-        filter.frequency.setValueAtTime(145, ctx.currentTime);
+        filter.type = isTesla ? "bandpass" : "lowpass";
+        filter.frequency.setValueAtTime(isTesla ? 320 : 145, ctx.currentTime);
+        filter.Q.setValueAtTime(isTesla ? 2.5 : 1.0, ctx.currentTime);
         filterRef.current = filter;
 
         const gainNode = ctx.createGain();
@@ -84,12 +109,12 @@ export default function Showroom3D({ car }: Showroom3DProps) {
         gainNodeRef.current = gainNode;
 
         const mainOsc = ctx.createOscillator();
-        mainOsc.type = "sawtooth";
+        mainOsc.type = isTesla ? "sine" : "sawtooth";
         mainOsc.frequency.setValueAtTime(baseFreq, ctx.currentTime);
         mainOscRef.current = mainOsc;
 
         const subOsc = ctx.createOscillator();
-        subOsc.type = "sawtooth";
+        subOsc.type = isTesla ? "triangle" : "sawtooth";
         subOsc.frequency.setValueAtTime(harmonicFreq, ctx.currentTime);
         subOscRef.current = subOsc;
 
@@ -99,12 +124,12 @@ export default function Showroom3D({ car }: Showroom3DProps) {
         subHumRef.current = subHum;
 
         const pulseModNode = ctx.createOscillator();
-        pulseModNode.type = "sawtooth";
-        pulseModNode.frequency.setValueAtTime(2.2, ctx.currentTime);
+        pulseModNode.type = isTesla ? "sine" : "sawtooth";
+        pulseModNode.frequency.setValueAtTime(isTesla ? 6.5 : 2.2, ctx.currentTime);
         modOscRef.current = pulseModNode;
 
         const pulseModGain = ctx.createGain();
-        pulseModGain.gain.setValueAtTime(3.8, ctx.currentTime);
+        pulseModGain.gain.setValueAtTime(isTesla ? 5.0 : 3.8, ctx.currentTime);
 
         pulseModNode.connect(pulseModGain);
         pulseModGain.connect(mainOsc.frequency);
@@ -175,55 +200,100 @@ export default function Showroom3D({ car }: Showroom3DProps) {
 
 
   useEffect(() => {
-    if (!canvasRef.current || !mountRef.current) return;
+    const mountElem = mountRef.current;
+    const canvasContainer = canvasMountRef.current;
+    if (!mountElem || !canvasContainer) return;
 
-    const width = mountRef.current.clientWidth || 500;
-    const height = mountRef.current.clientHeight || 300;
+    const width = mountElem.clientWidth || 500;
+    const height = mountElem.clientHeight || 300;
+
+    // Reset references
+    wheelAssembliesRef.current = [];
+    thrusterPlumesRef.current = [];
+    canardWingsRef.current = [];
+    auraRingRef.current = null;
+
+    // Cleanly clear any previously attached canvas DOM node
+    while (canvasContainer.firstChild) {
+      canvasContainer.removeChild(canvasContainer.firstChild);
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.className = "w-full h-full block";
+    canvasContainer.appendChild(canvas);
 
     // 1. Scene setup
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color("#0c0c0e");
-    scene.fog = new THREE.FogExp2("#0c0c0e", 0.08);
+    scene.background = new THREE.Color("#101218");
+    scene.fog = new THREE.FogExp2("#101218", 0.065);
 
-    // 2. Camera setup
-    const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
-    camera.position.set(0, 2.2, 5.5);
-    camera.lookAt(0, 0.3, 0);
+    // 2. Camera setup (low dramatic automotive 3/4 hero framing)
+    const camera = new THREE.PerspectiveCamera(34, (width / height) || (16 / 9), 0.1, 100);
+    camera.position.set(0, 1.38, 4.35);
+    camera.lookAt(0, 0.42, 0);
 
-    // 3. Renderer setup
-    const renderer = new THREE.WebGLRenderer({
-      canvas: canvasRef.current,
-      antialias: true,
-      alpha: false,
-    });
-    renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // 3. Renderer setup with ACES tone mapping & studio PBR
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        alpha: false,
+        powerPreference: "high-performance",
+      });
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.15;
+      renderer.setSize(width, height);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      setWebglError(false);
+    } catch (err) {
+      console.warn("WebGLRenderer creation failed in Showroom3D:", err);
+      setWebglError(true);
+      return;
+    }
 
-    // 4. Lights setup
-    const ambientLight = new THREE.AmbientLight("#22222b", 0.6);
-    scene.add(ambientLight);
+    // Studio reflection environment map (RoomEnvironment) so clearcoat paint & chrome gleam
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
+    scene.environment = envRT.texture;
+    roomEnv.dispose();
+    pmremGenerator.dispose();
 
-    // Spotlight pointing at the car for premium focus reflections
-    const spotlight = new THREE.SpotLight("#ffffff", 12);
-    spotlight.position.set(2, 5, 4);
-    spotlight.target.position.set(0, 0.3, 0);
-    spotlight.castShadow = true;
-    spotlight.shadow.bias = -0.001;
-    spotlight.shadow.mapSize.width = 1024;
-    spotlight.shadow.mapSize.height = 1024;
-    scene.add(spotlight);
+    // 4. Balanced 3-Point Warm/Cool Studio Lighting Rig
+    const isTesla = car.isFlyingCar || car.brand === "Tesla";
 
-    // Dynamic colored keylight matching car color or yellow accent
-    const coloredLight = new THREE.DirectionalLight(car.color, 2.5);
-    coloredLight.position.set(-3, 3, -1);
-    scene.add(coloredLight);
+    const hemiLight = new THREE.HemisphereLight("#dbeafe", "#1e1b18", 0.85);
+    scene.add(hemiLight);
 
-    // Underlight from the grid
-    const underlight = new THREE.DirectionalLight("#eab308", 0.8);
-    underlight.position.set(0, -2, 0);
-    scene.add(underlight);
+    // Warm primary key light casting crisp soft shadow
+    const keyLight = new THREE.DirectionalLight(isTesla ? "#e0f2fe" : "#fff7ed", 2.4);
+    keyLight.position.set(4.5, 6.5, 5.0);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.width = 1024;
+    keyLight.shadow.mapSize.height = 1024;
+    keyLight.shadow.camera.near = 1;
+    keyLight.shadow.camera.far = 20;
+    keyLight.shadow.camera.left = -3.2;
+    keyLight.shadow.camera.right = 3.2;
+    keyLight.shadow.camera.top = 3.2;
+    keyLight.shadow.camera.bottom = -3.2;
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.02;
+    scene.add(keyLight);
+
+    // Cool rim backlight to carve out car silhouette & fender curves
+    const rimLight = new THREE.DirectionalLight(isTesla ? "#00f0ff" : "#93c5fd", 1.8);
+    rimLight.position.set(-4.0, 3.2, -3.5);
+    scene.add(rimLight);
+
+    // Accent fill light
+    const accentLight = new THREE.DirectionalLight(isTesla ? "#00f0ff" : "#eab308", 0.8);
+    accentLight.position.set(0, -1.5, 2.5);
+    scene.add(accentLight);
 
     // 5. Create Exhibition Podium
     const podiumGroup = new THREE.Group();
@@ -242,260 +312,153 @@ export default function Showroom3D({ car }: Showroom3DProps) {
     // Glowing neon rim border on podium
     const glowRingGeom = new THREE.CylinderGeometry(2.02, 2.02, 0.05, 32, 1, true);
     const glowRingMat = new THREE.MeshBasicMaterial({
-      color: "#eab308",
+      color: isTesla ? "#00f0ff" : "#eab308",
       side: THREE.BackSide,
     });
     const glowRing = new THREE.Mesh(glowRingGeom, glowRingMat);
     glowRing.position.y = 0.04;
     podiumGroup.add(glowRing);
 
+    // Underbody anti-gravity hover projection aura (especially dramatic for Tesla flying car)
+    if (isTesla) {
+      const auraGeom = new THREE.RingGeometry(0.3, 1.3, 32);
+      const auraMat = new THREE.MeshBasicMaterial({
+        color: "#00f0ff",
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.45,
+      });
+      const aura = new THREE.Mesh(auraGeom, auraMat);
+      aura.rotation.x = -Math.PI / 2;
+      aura.position.y = 0.085;
+      podiumGroup.add(aura);
+      auraRingRef.current = aura;
+    }
+
     scene.add(podiumGroup);
 
-    // 6. Build Sports 3D Car Model procedurally
+    // 6. Build High-Fidelity Sculpted 3D Car Model
+    const builtCar = buildCarModel(car);
     const carGroup = new THREE.Group();
-    carGroup.position.set(0, 0.08, 0); // rest on podium
-    carGroupRef.current = carGroup;
-
-    // Body Material (Metallic High Gloss lacquer styling)
-    const bodyColorHex = car.color.startsWith("#") ? car.color : `#${car.color}`;
-    const bodyMaterial = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(bodyColorHex),
-      metalness: 0.9,
-      roughness: 0.15,
-    });
-
-    const accentColorHex = car.accentColor.startsWith("#") ? car.accentColor : `#${car.accentColor}`;
-    const trimMaterial = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(accentColorHex),
-      metalness: 0.8,
-      roughness: 0.3,
-    });
-
-    const carbonMaterial = new THREE.MeshStandardMaterial({
-      color: "#111111",
-      metalness: 0.9,
-      roughness: 0.6,
-    });
-
-    const glassMaterial = new THREE.MeshStandardMaterial({
-      color: "#0c1220",
-      metalness: 0.9,
-      roughness: 0.05,
-    });
-
-    // Lower chassis base
-    const chassisGeom = new THREE.BoxGeometry(2.2, 0.25, 0.95);
-    const chassis = new THREE.Mesh(chassisGeom, bodyMaterial);
-    chassis.position.y = 0.2;
-    chassis.castShadow = true;
-    chassis.receiveShadow = true;
-    carGroup.add(chassis);
-
-    // Sleek cockpit glass dome cabin
-    const cabinGeom = new THREE.BoxGeometry(1.0, 0.32, 0.8);
-    const cabin = new THREE.Mesh(cabinGeom, glassMaterial);
-    cabin.position.set(-0.15, 0.44, 0);
-    cabin.castShadow = true;
-    carGroup.add(cabin);
-
-    // Aerodynamic slanted hood wedge (front)
-    const hoodGeom = new THREE.BoxGeometry(0.7, 0.18, 0.91);
-    const hood = new THREE.Mesh(hoodGeom, bodyMaterial);
-    hood.position.set(1.1 - 0.35, 0.23, 0);
-    // Rotate to slant slightly forward
-    hood.rotation.z = -0.06;
-    hood.castShadow = true;
-    carGroup.add(hood);
-
-    // Front spoiler splitter lip (accent color)
-    const splitterGeom = new THREE.BoxGeometry(0.22, 0.06, 0.98);
-    const splitter = new THREE.Mesh(splitterGeom, trimMaterial);
-    splitter.position.set(1.15, 0.11, 0);
-    splitter.castShadow = true;
-    carGroup.add(splitter);
-
-    // Front headlights (twin laser LED slots)
-    const headGeom = new THREE.BoxGeometry(0.04, 0.06, 0.2);
-    const headLampMat = new THREE.MeshBasicMaterial({ color: "#ffffff" });
-    const headL1 = new THREE.Mesh(headGeom, headLampMat);
-    headL1.position.set(1.1, 0.22, 0.32);
-    const headL2 = new THREE.Mesh(headGeom, headLampMat);
-    headL2.position.set(1.1, 0.22, -0.32);
-    carGroup.add(headL1);
-    carGroup.add(headL2);
-
-    // LED Taillights (glow blocks)
-    const tailGeom = new THREE.BoxGeometry(0.04, 0.05, 0.4);
-    const brakeLampMat = new THREE.MeshBasicMaterial({ color: "#ff1818" });
-    const tailLamp = new THREE.Mesh(tailGeom, brakeLampMat);
-    tailLamp.position.set(-1.11, 0.27, 0);
-    carGroup.add(tailLamp);
-
-    // Exhaust tailpipes
-    const exhaustGeom = new THREE.CylinderGeometry(0.03, 0.03, 0.2, 8);
-    exhaustGeom.rotateZ(Math.PI / 2);
-    const exhaustMaterial = new THREE.MeshStandardMaterial({ color: "#444", metalness: 1 });
-    const ex1 = new THREE.Mesh(exhaustGeom, exhaustMaterial);
-    ex1.position.set(-1.12, 0.17, 0.18);
-    const ex2 = new THREE.Mesh(exhaustGeom, exhaustMaterial);
-    ex2.position.set(-1.12, 0.17, -0.18);
-    carGroup.add(ex1);
-    carGroup.add(ex2);
-
-    // 4 Sport Wheels with Silver Rim hubcaps
-    const wheelGeom = new THREE.CylinderGeometry(0.24, 0.24, 0.2, 16);
-    wheelGeom.rotateX(Math.PI / 2); // rotate cylinder to stand vertically
-    const tireMaterial = new THREE.MeshStandardMaterial({ color: "#161618", roughness: 0.9 });
-    const rimsMaterial = new THREE.MeshStandardMaterial({ color: "#bbbbcc", metalness: 0.9, roughness: 0.1 });
-
-    const wheelHubGeom = new THREE.CylinderGeometry(0.14, 0.14, 0.21, 12);
-    wheelHubGeom.rotateX(Math.PI / 2);
-
-    const spawnWheel = (x: number, z: number) => {
-      const wheelAssembly = new THREE.Group();
-      wheelAssembly.position.set(x, 0.18, z);
-
-      const tire = new THREE.Mesh(wheelGeom, tireMaterial);
-      tire.castShadow = true;
-      wheelAssembly.add(tire);
-
-      const rim = new THREE.Mesh(wheelHubGeom, rimsMaterial);
-      wheelAssembly.add(rim);
-
-      carGroup.add(wheelAssembly);
-      wheelsRef.current.push(tire); // track mesh for rotation animation
-    };
-
-    // Staggered layout wheels
-    spawnWheel(0.68, 0.46);   // Front Left
-    spawnWheel(0.68, -0.46);  // Front Right
-    spawnWheel(-0.68, 0.46);  // Back Left
-    spawnWheel(-0.68, -0.46); // Back Right
-
-    // 7. Dynamic 3D Spoiler based on Aerodynamics level!
-    const aeroLevel = car.upgrades.aerodynamics;
-    const spoilerGroup = new THREE.Group();
-    spoilerGroup.position.set(-0.95, 0.35, 0);
-
-    // Spoiler vertical struts
-    const strutGeom = new THREE.CylinderGeometry(0.015, 0.015, 0.26, 8);
-    const strutL = new THREE.Mesh(strutGeom, carbonMaterial);
-    strutL.position.z = 0.25;
-    const strutR = new THREE.Mesh(strutGeom, carbonMaterial);
-    strutR.position.z = -0.25;
-    spoilerGroup.add(strutL);
-    spoilerGroup.add(strutR);
-
-    // Spoiler horizontal wing blade
-    // Width and height scales dynamically on aerodynamic upgrade tier levels (0 to 4)!
-    const bladeWidth = 0.15;
-    const bladeBreadth = 0.82 + (aeroLevel * 0.08); // grows on levels
-    const bladeThickness = 0.03 + (aeroLevel * 0.005);
-    const bladeGeom = new THREE.BoxGeometry(bladeWidth, bladeThickness, bladeBreadth);
-    const blade = new THREE.Mesh(bladeGeom, carbonMaterial);
-    blade.position.y = 0.13;
-    blade.castShadow = true;
-    spoilerGroup.add(blade);
-
-    // Side plates
-    const plateGeom = new THREE.BoxGeometry(0.18, 0.1, 0.015);
-    const plateL = new THREE.Mesh(plateGeom, trimMaterial);
-    plateL.position.set(0, 0.13, bladeBreadth / 2);
-    const plateR = new THREE.Mesh(plateGeom, trimMaterial);
-    plateR.position.set(0, 0.13, -bladeBreadth / 2);
-    spoilerGroup.add(plateL);
-    spoilerGroup.add(plateR);
-
-    carGroup.add(spoilerGroup);
-    spoilerRef.current = spoilerGroup;
-
+    carGroup.position.set(0, 0.075, 0);
+    carGroup.rotation.y = Math.PI * 0.28; // Hero front 3/4 view angle on load
+    builtCar.group.scale.setScalar(0.76);
+    carGroup.add(builtCar.group);
     scene.add(carGroup);
 
-    // 8. Animation Cycle & Interaction Loop
+    carGroupRef.current = carGroup;
+    wheelAssembliesRef.current = builtCar.wheelAssemblies;
+    thrusterPlumesRef.current = builtCar.thrusterPlumes;
+    canardWingsRef.current = builtCar.canardWings;
+
+    // 7. Animation Cycle & Interaction Loop
     let animationFrameId: number;
-    let clock = new THREE.Clock();
+    const clock = new THREE.Clock();
 
     const animate = () => {
-      const delta = clock.getDelta();
+      const delta = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.getElapsedTime();
 
       // Automatically revolve car platform slowly if not dragging actively
-      if (!isDragging && carGroupRef.current) {
-        carGroupRef.current.rotation.y += 0.45 * delta;
+      if (!isDraggingRef.current && carGroupRef.current) {
+        carGroupRef.current.rotation.y += 0.36 * delta;
       }
 
-      // Rotate tires slightly to simulate scrolling momentum
-      wheelsRef.current.forEach((wheel) => {
-        wheel.rotation.z -= (isDragging ? 0 : 0.8) * delta;
+      // Smoothly spin wheel rims/rotors inside wheel assemblies to showcase alloy spokes & brakes
+      const flightActive = isFlightModeRef.current;
+      wheelAssembliesRef.current.forEach((assembly, idx) => {
+        const spinGroup = assembly.getObjectByName("spin");
+        if (spinGroup && !isDraggingRef.current) {
+          spinGroup.rotation.x += (isTesla && flightActive ? 6.0 : 0.65) * delta;
+        }
+        // VTOL tilt-rotor tilt interpolation for Tesla flying roadster
+        if (isTesla) {
+          const targetTilt = flightActive ? Math.PI / 2 : 0;
+          const sign = idx % 2 === 0 ? 1 : -1;
+          assembly.rotation.z += (targetTilt * sign - assembly.rotation.z) * Math.min(1, 8 * delta);
+        }
       });
 
-      // Ambient suspension bounce animation (sporty vibe)
+      // SpaceX plasma thruster plumes & retractable delta wings
+      if (isTesla) {
+        thrusterPlumesRef.current.forEach((plume) => {
+          const pulse = flightActive ? Math.sin(elapsed * 14) * 0.22 + 1.15 : 0.18;
+          plume.scale.set(pulse * 0.85, pulse * 0.85, pulse);
+          (plume.material as THREE.MeshBasicMaterial).opacity = flightActive ? 0.9 : 0.18;
+        });
+
+        canardWingsRef.current.forEach((wing, idx) => {
+          const side = idx === 0 ? 1 : -1;
+          const targetX = side * (flightActive ? 1.02 : 0.62);
+          wing.position.x += (targetX - wing.position.x) * Math.min(1, 6 * delta);
+        });
+
+        if (builtCar.hoverAura) {
+          const s = flightActive ? 1.0 + Math.sin(elapsed * 3.5) * 0.08 : 0.01;
+          builtCar.hoverAura.scale.setScalar(s);
+        }
+        if (auraRingRef.current) {
+          auraRingRef.current.scale.setScalar(flightActive ? 1.0 + Math.sin(elapsed * 3) * 0.06 : 0.01);
+        }
+      }
+
+      // Vertical hover bobbing vs grounded contact shadow
       if (carGroupRef.current) {
-        carGroupRef.current.position.y = 0.08 + Math.sin(elapsed * 2.8) * 0.005;
+        const targetY = isTesla && flightActive
+          ? 0.42 + Math.sin(elapsed * 2.8) * 0.04
+          : 0.075;
+        carGroupRef.current.position.y += (targetY - carGroupRef.current.position.y) * Math.min(1, 6 * delta);
+
+        const liftHeight = carGroupRef.current.position.y - 0.075;
+        builtCar.shadowPlate.position.y = -liftHeight / 0.76 + 0.012;
+        (builtCar.shadowPlate.material as THREE.MeshBasicMaterial).opacity = Math.max(0.22, 0.72 - liftHeight * 1.1);
       }
 
       renderer.render(scene, camera);
       animationFrameId = requestAnimationFrame(animate);
     };
 
-    // Initialize render
     animate();
 
-    // 9. Resize observer pattern for smooth responsive layouts
-    const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        if (!canvasRef.current || !mountRef.current) continue;
-        const currentW = mountRef.current.clientWidth || width;
-        const currentH = mountRef.current.clientHeight || height;
-        
+    const resizeObserver = new ResizeObserver(() => {
+      if (!mountElem || !renderer) return;
+      const currentW = mountElem.clientWidth || width;
+      const currentH = mountElem.clientHeight || height;
+      if (currentW > 0 && currentH > 0) {
         camera.aspect = currentW / currentH;
         camera.updateProjectionMatrix();
         renderer.setSize(currentW, currentH);
       }
     });
-    resizeObserver.observe(mountRef.current);
+    resizeObserver.observe(mountElem);
 
-    // 10. Clean up everything on destruction to prevent memory overload leaks
     return () => {
       cancelAnimationFrame(animationFrameId);
       resizeObserver.disconnect();
-      
-      // Dipose geometries
+
+      builtCar.dispose();
       podiumGeometry.dispose();
-      glowRingGeom.dispose();
-      chassisGeom.dispose();
-      cabinGeom.dispose();
-      hoodGeom.dispose();
-      splitterGeom.dispose();
-      headGeom.dispose();
-      tailGeom.dispose();
-      exhaustGeom.dispose();
-      wheelGeom.dispose();
-      wheelHubGeom.dispose();
-      strutGeom.dispose();
-      bladeGeom.dispose();
-      plateGeom.dispose();
-
-      // Dispose materials
       podiumMaterial.dispose();
+      glowRingGeom.dispose();
       glowRingMat.dispose();
-      bodyMaterial.dispose();
-      trimMaterial.dispose();
-      carbonMaterial.dispose();
-      glassMaterial.dispose();
-      headLampMat.dispose();
-      brakeLampMat.dispose();
-      exhaustMaterial.dispose();
-      tireMaterial.dispose();
-      rimsMaterial.dispose();
+      if (auraRingRef.current) {
+        auraRingRef.current.geometry.dispose();
+        (auraRingRef.current.material as THREE.Material).dispose();
+      }
+      envRT.dispose();
 
-      renderer.dispose();
+      try {
+        renderer.dispose();
+      } catch (err) {}
+
+      if (canvas.parentNode === canvasContainer) {
+        canvasContainer.removeChild(canvas);
+      }
     };
-  }, [car, isDragging]);
+  }, [car]);
 
-  // Pointer drag to spin vehicle
   const handlePointerDown = (e: React.PointerEvent) => {
-    setIsDragging(true);
+    isDraggingRef.current = true;
     previousMousePosition.current = {
       x: e.clientX,
       y: e.clientY,
@@ -503,14 +466,13 @@ export default function Showroom3D({ car }: Showroom3DProps) {
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (!isDragging || !carGroupRef.current) return;
+    if (!isDraggingRef.current || !carGroupRef.current) return;
 
     const deltaMove = {
       x: e.clientX - previousMousePosition.current.x,
       y: e.clientY - previousMousePosition.current.y,
     };
 
-    // Spin car group on Y axis based on mouse shift
     carGroupRef.current.rotation.y += deltaMove.x * 0.008;
 
     previousMousePosition.current = {
@@ -520,8 +482,10 @@ export default function Showroom3D({ car }: Showroom3DProps) {
   };
 
   const handlePointerUp = () => {
-    setIsDragging(false);
+    isDraggingRef.current = false;
   };
+
+  const isTesla = car.isFlyingCar || car.brand === "Tesla";
 
   return (
     <div
@@ -532,7 +496,83 @@ export default function Showroom3D({ car }: Showroom3DProps) {
       onPointerUp={handlePointerUp}
       onPointerLeave={handlePointerUp}
     >
-      <canvas ref={canvasRef} className="w-full h-full block" />
+      <div ref={canvasMountRef} className="w-full h-full block" />
+
+      {/* WebGL Fallback Card when hardware WebGL context is unavailable */}
+      {webglError && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#0e0e11] p-4 text-center z-15">
+          <div className="relative w-48 h-24 mb-2 flex items-center justify-center">
+            {/* Glowing showroom stage podium disk */}
+            <div 
+              className="absolute bottom-0 w-44 h-8 rounded-[100%] border opacity-60"
+              style={{
+                borderColor: isTesla ? "#00f0ff" : "#eab308",
+                backgroundColor: isTesla ? "rgba(0, 240, 255, 0.08)" : "rgba(234, 179, 8, 0.08)",
+                boxShadow: isTesla ? "0 0 20px rgba(0, 240, 255, 0.25)" : "0 0 20px rgba(234, 179, 8, 0.25)"
+              }}
+            />
+            {/* Isometric vehicle profile representation */}
+            <svg viewBox="0 0 200 90" className="w-40 h-20 relative z-10 drop-shadow-[0_10px_10px_rgba(0,0,0,0.6)]">
+              {/* Chassis body */}
+              <path
+                d="M 25 55 L 45 42 L 80 40 L 115 32 L 145 32 L 175 48 L 185 58 L 15 58 Z"
+                fill={car.color.startsWith("#") ? car.color : `#${car.color}`}
+              />
+              {/* Glass Canopy */}
+              <path
+                d="M 75 40 L 95 33 L 135 33 L 155 42 L 75 42 Z"
+                fill="#051528"
+                opacity="0.85"
+              />
+              {/* Headlight LED / Cyber lightbar */}
+              <rect x="180" y="52" width="4" height="4" fill="#e0f2fe" />
+              {/* Taillight LED */}
+              <rect x="15" y="52" width="3" height="4" fill="#ff1818" />
+              {/* Wheels / VTOL Pods */}
+              <circle cx="50" cy="62" r="14" fill="#161618" stroke="#333" strokeWidth="2" />
+              <circle cx="50" cy="62" r="7" fill="#94a3b8" />
+              <circle cx="150" cy="62" r="14" fill="#161618" stroke="#333" strokeWidth="2" />
+              <circle cx="150" cy="62" r="7" fill="#94a3b8" />
+              {isTesla && (
+                <>
+                  <circle cx="50" cy="62" r="3" fill="#00f0ff" />
+                  <circle cx="150" cy="62" r="3" fill="#00f0ff" />
+                </>
+              )}
+            </svg>
+          </div>
+          <h3 className="text-sm font-black font-sans uppercase text-white tracking-wider mb-0.5">
+            {car.brand} {car.name}
+          </h3>
+          <p className="text-[10px] font-mono text-gray-400 max-w-xs mb-3 leading-snug">
+            3D WebGL acceleration is initializing. Powertrain acoustics and vehicle telemetry are active.
+          </p>
+          <button
+            type="button"
+            onClick={() => setWebglError(false)}
+            className="px-4 py-1 bg-yellow-500 hover:bg-yellow-400 text-black font-mono font-bold text-[10px] uppercase tracking-wider transition-colors cursor-pointer"
+          >
+            Refresh 3D View
+          </button>
+        </div>
+      )}
+
+      {/* VTOL FLIGHT MODE TOGGLE FOR TESLA FLYING CAR */}
+      {isTesla && (
+        <button
+          type="button"
+          onClick={toggleFlightMode}
+          className={`absolute bottom-3 left-4 px-3 py-1.5 flex items-center gap-2 border transition-all z-20 cursor-pointer text-[10px] font-mono tracking-wider font-bold select-none ${
+            isFlightMode
+              ? "bg-cyan-950/80 text-cyan-400 border-cyan-400 shadow-[0_0_15px_rgba(6,182,212,0.4)] hover:bg-cyan-900"
+              : "bg-black/75 text-gray-400 border-white/10 hover:bg-white/10 hover:text-white"
+          }`}
+          title="Toggle VTOL Flight Repulsor Thrusters"
+        >
+          <Rocket className={`w-3.5 h-3.5 ${isFlightMode ? "text-cyan-400 animate-pulse" : "text-gray-400"}`} />
+          <span>{isFlightMode ? "VTOL FLIGHT: ENGAGED [HOVERING]" : "VTOL FLIGHT: OFF [WHEELS DOWN]"}</span>
+        </button>
+      )}
       
       {/* Dynamic Showroom Audio Equalizer / Mute Toggle Widget */}
       <button
@@ -540,10 +580,12 @@ export default function Showroom3D({ car }: Showroom3DProps) {
         onClick={toggleEngineSound}
         className={`absolute top-4 right-4 px-3 py-1.5 flex items-center gap-2 border transition-all z-20 cursor-pointer text-[10px] font-mono tracking-wider select-none ${
           isEngineSoundActive && audioFeedbackOn
-            ? "bg-black/80 text-yellow-500 border-yellow-500/50 shadow-[0_0_12px_rgba(234,179,8,0.2)] hover:bg-yellow-500 hover:text-black hover:border-yellow-400"
+            ? isTesla
+              ? "bg-cyan-950/90 text-cyan-400 border-cyan-500/60 shadow-[0_0_12px_rgba(6,182,212,0.3)] hover:bg-cyan-900"
+              : "bg-black/80 text-yellow-500 border-yellow-500/50 shadow-[0_0_12px_rgba(234,179,8,0.2)] hover:bg-yellow-500 hover:text-black hover:border-yellow-400"
             : "bg-black/75 text-gray-500 border-white/10 hover:bg-white/5 hover:text-white hover:border-white/20"
         }`}
-        title={isEngineSoundActive ? "Mute Exhaust Sound" : "Enable Exhaust Sound"}
+        title={isEngineSoundActive ? "Mute Powertrain Sound" : "Enable Powertrain Sound"}
       >
         <div className="flex gap-0.5 items-end justify-center h-3.5 w-4 shrink-0 pb-0.5">
           {isEngineSoundActive && audioFeedbackOn ? (
@@ -558,10 +600,12 @@ export default function Showroom3D({ car }: Showroom3DProps) {
         </div>
         <span>
           {isEngineSoundActive && audioFeedbackOn 
-            ? `IDLE RUNNING (${car.class === "S" ? "720" : car.class === "A" ? "840" : "680"} RPM)` 
+            ? isTesla
+              ? "SPACEX PLASMA TURBINE ACTIVE"
+              : `IDLE RUNNING (${car.class === "S" ? "720" : car.class === "GT" ? "840" : "680"} RPM)` 
             : isEngineSoundActive 
-            ? "CLICK TO STARTS EXHAUST IDLE" 
-            : "IDLE CONTROLS INACTIVE"}
+            ? "CLICK TO START POWERTRAIN" 
+            : "POWERTRAIN MUTED"}
         </span>
       </button>
 

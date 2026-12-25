@@ -3,6 +3,7 @@ import { Car, Track, UpgradeCategory } from "./types";
 import { INITIAL_CARS, INITIAL_TRACKS, getUpgradedCar, UPGRADE_LATEST_COSTS } from "./data";
 import RaceCanvas from "./components/RaceCanvas";
 import Showroom3D from "./components/Showroom3D";
+import ErrorBoundary from "./components/ErrorBoundary";
 import { 
   Trophy, 
   Flame, 
@@ -28,7 +29,7 @@ import {
 export default function App() {
   // Career Wallet & Career Stats
   const [credits, setCredits] = useState<number>(200000); // Starter credits Cr. 200,000
-  const [ownedCarIds, setOwnedCarIds] = useState<string[]>(["porsche_911"]);
+  const [ownedCarIds, setOwnedCarIds] = useState<string[]>(["porsche_911", "tesla_flying_roadster"]);
   const [bestLapTimes, setBestLapTimes] = useState<{ [trackId: string]: number }>({});
   const [carsList, setCarsList] = useState<Car[]>(INITIAL_CARS);
   const [streakCount, setStreakCount] = useState<number>(0);
@@ -70,7 +71,6 @@ export default function App() {
     const cachedAvatar = localStorage.getItem("rr3_avatar_url");
 
     if (cachedCredits) setCredits(parseInt(cachedCredits));
-    if (cachedOwnedCars) setOwnedCarIds(JSON.parse(cachedOwnedCars));
     if (cachedStreak) setStreakCount(parseInt(cachedStreak));
     if (cachedTotalRaces) setTotalRacesRan(parseInt(cachedTotalRaces));
     if (cachedTopSpeed) setAllTimeTopSpeed(parseInt(cachedTopSpeed));
@@ -78,16 +78,29 @@ export default function App() {
     if (cachedName) setDriverName(cachedName);
     if (cachedAvatar) setAvatarUrl(cachedAvatar);
 
-    if (cachedUpgrades) {
-      const parsedUpgrades = JSON.parse(cachedUpgrades);
-      setCarsList(prev => prev.map(c => {
-        if (parsedUpgrades[c.id]) {
-          const upgraded = { ...c, upgrades: parsedUpgrades[c.id] };
-          return getUpgradedCar(upgraded);
+    let ownedList = ["porsche_911", "tesla_flying_roadster"];
+    if (cachedOwnedCars) {
+      try {
+        const parsed = JSON.parse(cachedOwnedCars);
+        if (Array.isArray(parsed)) {
+          if (!parsed.includes("tesla_flying_roadster")) {
+            parsed.push("tesla_flying_roadster");
+          }
+          ownedList = parsed;
         }
-        return c;
-      }));
+      } catch (err) {}
     }
+    setOwnedCarIds(ownedList);
+
+    const parsedUpgrades = cachedUpgrades ? JSON.parse(cachedUpgrades) : {};
+    setCarsList(INITIAL_CARS.map(c => {
+      const isOwned = ownedList.includes(c.id) || c.owned;
+      const base = { ...c, owned: isOwned };
+      if (parsedUpgrades[c.id]) {
+        return getUpgradedCar({ ...base, upgrades: parsedUpgrades[c.id] });
+      }
+      return base;
+    }));
   }, []);
 
   // Camera capture lifecycle stream management
@@ -512,9 +525,16 @@ export default function App() {
                                 <span className="absolute bottom-1 right-1 text-xs drop-shadow-md">{car.emoji}</span>
                               </div>
                               <div className="text-left">
-                                <span className="text-[9px] font-mono tracking-widest font-extrabold uppercase px-2 py-0.5 rounded-none bg-black/55 text-white border border-white/10">
-                                  CLASS {car.class}
-                                </span>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="text-[9px] font-mono tracking-widest font-extrabold uppercase px-2 py-0.5 rounded-none bg-black/55 text-white border border-white/10">
+                                    CLASS {car.class}
+                                  </span>
+                                  {car.isFlyingCar && (
+                                    <span className="text-[9px] font-mono tracking-widest font-black uppercase px-2 py-0.5 rounded-none bg-cyan-950 text-cyan-300 border border-cyan-500/50 flex items-center gap-1 shadow-[0_0_8px_rgba(6,182,212,0.3)]">
+                                      🛸 VTOL FLIGHT
+                                    </span>
+                                  )}
+                                </div>
                                 <h3 className="text-sm font-black text-white uppercase tracking-wider mt-1.5">{car.brand} {car.name}</h3>
                               </div>
                             </div>
@@ -545,11 +565,20 @@ export default function App() {
                               <span className="text-[9px] font-mono tracking-widest text-[#eab308] font-black uppercase">Active Studio 3D Visualizer</span>
                             </div>
                             
-                            <Showroom3D car={activeCar} />
+                            <ErrorBoundary fallbackTitle="Showroom 3D Visualizer">
+                              <Showroom3D car={activeCar} />
+                            </ErrorBoundary>
                           </div>
 
                           <div className="space-y-1.5">
-                            <h3 className="text-lg font-black text-white uppercase tracking-wider italic">{activeCar.brand} {activeCar.name}</h3>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <h3 className="text-lg font-black text-white uppercase tracking-wider italic">{activeCar.brand} {activeCar.name}</h3>
+                              {activeCar.isFlyingCar && (
+                                <span className="text-[9px] font-mono tracking-widest font-black uppercase px-2 py-0.5 bg-cyan-950 text-cyan-300 border border-cyan-500/50 shadow-[0_0_8px_rgba(6,182,212,0.25)]">
+                                  SPACEX SUB-ORBITAL VTOL
+                                </span>
+                              )}
+                            </div>
                             <p className="text-xs text-gray-400 leading-relaxed font-sans">{activeCar.description}</p>
                           </div>
 
@@ -565,7 +594,7 @@ export default function App() {
                               <div className="h-1.5 bg-white/10 w-full flex gap-0.5">
                                 <div 
                                   className="h-full bg-yellow-500" 
-                                  style={{ width: `${(activeCar.currentSpecs.topSpeed / 550) * 100}%` }}
+                                  style={{ width: `${Math.min(100, (activeCar.currentSpecs.topSpeed / 600) * 100)}%` }}
                                 />
                                 <div className="h-full bg-white/5 flex-1" />
                               </div>
@@ -578,10 +607,9 @@ export default function App() {
                                 <span className="text-white font-black">{activeCar.currentSpecs.acceleration} SEC</span>
                               </div>
                               <div className="h-1.5 bg-white/10 w-full flex gap-0.5">
-                                {/* Acceleration maps value downwards (lower is better, e.g. 1.7 sec is closer to max) */}
                                 <div 
                                   className="h-full bg-white" 
-                                  style={{ width: `${(3.5 / activeCar.currentSpecs.acceleration) * 100}%` }}
+                                  style={{ width: `${Math.min(100, (3.5 / activeCar.currentSpecs.acceleration) * 100)}%` }}
                                 />
                                 <div className="h-full bg-white/5 flex-1" />
                               </div>
@@ -596,7 +624,7 @@ export default function App() {
                               <div className="h-1.5 bg-white/10 w-full flex gap-0.5">
                                 <div 
                                   className="h-full bg-yellow-500" 
-                                  style={{ width: `${(activeCar.activeGrip || activeCar.currentSpecs.grip / 3.29) * 100}%` }}
+                                  style={{ width: `${Math.min(100, (activeCar.currentSpecs.grip / 4.5) * 100)}%` }}
                                 />
                                 <div className="h-full bg-white/5 flex-1" />
                               </div>
@@ -836,7 +864,7 @@ export default function App() {
                       </div>
 
                       {/* Right: Track map metrics / lap records */}
-                      <div className="p-6 rounded-none bg-[#121215] border border-white/10 flex flex-col justify-between">
+                      <div key={activeTrack.id} className="p-6 rounded-none bg-[#121215] border border-white/10 flex flex-col justify-between animate-view-fade">
                         <div className="space-y-5">
                           <div className="h-44 rounded-none bg-black/40 border border-white/10 flex items-center justify-center relative overflow-hidden">
                             <div className="absolute top-3 left-3 flex items-center gap-2">
@@ -1130,14 +1158,16 @@ export default function App() {
 
       {/* 2. REAL RACING DUAL CORE SIMULATOR LAYER */}
       {activeScreen === "racing" && (
-        <div className="flex-1 w-full h-full">
-          <RaceCanvas
-            currentCar={activeCar}
-            currentTrack={activeTrack}
-            difficulty={difficulty}
-            onRaceFinished={handleRaceComplete}
-            onExit={() => setActiveScreen("lobby")}
-          />
+        <div className="fixed inset-0 w-full h-full z-50 bg-[#070b10] overflow-hidden">
+          <ErrorBoundary fallbackTitle="Grand Prix Racing Simulator">
+            <RaceCanvas
+              currentCar={activeCar}
+              currentTrack={activeTrack}
+              difficulty={difficulty}
+              onRaceFinished={handleRaceComplete}
+              onExit={() => setActiveScreen("lobby")}
+            />
+          </ErrorBoundary>
         </div>
       )}
 

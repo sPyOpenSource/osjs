@@ -49,6 +49,13 @@ export default function WeaponSelector({
                   </div>
                   <div>
                     <div className="text-xs font-bold flex items-center gap-1.5 font-sans">
+                      <span className={`px-1 py-0.5 rounded text-[9px] font-mono leading-none border ${
+                        isSelected
+                          ? "bg-cyan-500/20 border-cyan-400/60 text-cyan-300"
+                          : "bg-slate-900 border-slate-700 text-slate-400"
+                      }`}>
+                        {idx + 1}
+                      </span>
                       <span>{w.name}</span>
                       {isSelected && (
                         <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping" />

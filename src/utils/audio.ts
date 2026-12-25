@@ -91,6 +91,56 @@ export function playPlasma() {
   playTone(800, 2200, 0.12, "sine", 0.08);
 }
 
+// Crisp mechanical pump action (back then forward clack)
+export function playPumpAction() {
+  if (isMuted) return;
+  // Slide back: friction click
+  playTone(320, 180, 0.08, "triangle", 0.14);
+  setTimeout(() => {
+    // Heavy slide forward locking into battery
+    playTone(180, 480, 0.07, "sawtooth", 0.16);
+    setTimeout(() => {
+      playTone(600, 250, 0.04, "triangle", 0.1);
+    }, 40);
+  }, 120);
+}
+
+// Metallic weapon cock / holster draw ready snap
+export function playWeaponSwitch() {
+  if (isMuted) return;
+  playTone(450, 680, 0.06, "triangle", 0.1);
+  setTimeout(() => {
+    playTone(720, 320, 0.08, "sawtooth", 0.12);
+  }, 60);
+}
+
+// Ejected brass / shell ping
+export function playShellEject() {
+  if (isMuted) return;
+  playTone(1400, 1800, 0.04, "sine", 0.04);
+}
+
+// Multi-phase mechanical reload sounds
+export function playReloadMechanical(phase: "start" | "insert" | "ready") {
+  if (isMuted) return;
+  if (phase === "start") {
+    // Mag drop / breach open
+    playTone(380, 190, 0.09, "sawtooth", 0.12);
+  } else if (phase === "insert") {
+    // Battery slam / shell insertion click
+    playTone(280, 620, 0.08, "triangle", 0.15);
+    setTimeout(() => {
+      playTone(750, 950, 0.05, "sine", 0.08);
+    }, 50);
+  } else {
+    // Slide rack / chamber ready
+    playTone(520, 220, 0.09, "sawtooth", 0.15);
+    setTimeout(() => {
+      playTone(180, 120, 0.07, "triangle", 0.12);
+    }, 70);
+  }
+}
+
 // Combat selection chime
 export function playSelect() {
   playTone(550, 750, 0.06, "sine", 0.05);

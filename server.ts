@@ -1,16 +1,11 @@
 import express from "express";
 import http from "http";
 import path from "path";
-import { fileURLToPath } from "url";
 import { WebSocketServer, WebSocket } from "ws";
 
 const app = express();
 const server = http.createServer(app);
-const PORT = 3000;
-
-// Derive paths for ES modules support
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const PORT = Number(process.env.PORT) || 3000;
 
 // In-memory server-authoritative state
 interface RemotePlayer {
@@ -29,6 +24,8 @@ interface RemotePlayer {
   isFiring: boolean;
   levelId: string;
   lastSeen: number;
+  roomId?: string;
+  isSpectator?: boolean;
 }
 
 const activePlayers = new Map<string, RemotePlayer>();
@@ -57,13 +54,23 @@ server.on("upgrade", (request, socket, head) => {
 // Broadcast helper
 function broadcastToRoom(senderId: string, levelId: string, message: any) {
   const payload = JSON.stringify(message);
+  const sender = activePlayers.get(senderId);
+  const senderRoomId = sender?.roomId || "public";
+
   wss.clients.forEach((client) => {
     if (client.readyState === WebSocket.OPEN) {
       const pId = socketRooms.get(client);
       if (pId && pId !== senderId) {
         const player = activePlayers.get(pId);
-        if (player && player.levelId === levelId) {
-          client.send(payload);
+        if (player) {
+          const playerRoomId = player.roomId || "public";
+          if (playerRoomId === senderRoomId) {
+            // Level restrictions are bypassed for spectators or same-level players
+            const isMovementOrFire = ["player:updated", "player:fired", "pickup:consumed"].includes(message.type);
+            if (!isMovementOrFire || player.isSpectator || player.levelId === levelId) {
+              client.send(payload);
+            }
+          }
         }
       }
     }
@@ -90,7 +97,7 @@ wss.on("connection", (ws: WebSocket) => {
 
       switch (type) {
         case "join": {
-          const { id, name, color, x, y, dirX, dirY, angle, health, score, kills, currentWeaponIndex, levelId } = payload;
+          const { id, name, color, x, y, dirX, dirY, angle, health, score, kills, currentWeaponIndex, levelId, roomId, isSpectator } = payload;
           boundPlayerId = id;
           socketRooms.set(ws, id);
 
@@ -110,12 +117,14 @@ wss.on("connection", (ws: WebSocket) => {
             isFiring: false,
             levelId: levelId || "facility",
             lastSeen: Date.now(),
+            roomId: roomId || "public",
+            isSpectator: isSpectator || false,
           };
 
           activePlayers.set(id, newPlayer);
 
-          // 1. Tell the player they joined successfully and give them list of current players in their lobby
-          const roomPlayers = Array.from(activePlayers.values()).filter(p => p.levelId === newPlayer.levelId);
+          // 1. Tell the player they joined successfully and give them list of current players in their custom room
+          const roomPlayers = Array.from(activePlayers.values()).filter(p => (p.roomId || "public") === newPlayer.roomId);
           ws.send(JSON.stringify({
             type: "welcome",
             payload: {
@@ -135,7 +144,9 @@ wss.on("connection", (ws: WebSocket) => {
             type: "chat:message",
             payload: {
               sender: "SYSTEM",
-              message: `${newPlayer.name} HAS INFILTRATED THE AREA`,
+              message: newPlayer.isSpectator
+                ? `${newPlayer.name.toUpperCase()} HAS JOINED THE MONITOR WATCH ROOM`
+                : `${newPlayer.name.toUpperCase()} HAS INFILTRATED THE SECTOR`,
               color: "#38bdf8",
               isSystem: true,
             }
@@ -148,7 +159,7 @@ wss.on("connection", (ws: WebSocket) => {
           const player = activePlayers.get(boundPlayerId);
           if (player) {
             // Update mutable fields safely
-            const { x, y, dirX, dirY, angle, health, score, kills, currentWeaponIndex, isFiring } = payload;
+            const { x, y, dirX, dirY, angle, health, score, kills, currentWeaponIndex, isFiring, isSpectator } = payload;
             
             player.x = x ?? player.x;
             player.y = y ?? player.y;
@@ -160,9 +171,10 @@ wss.on("connection", (ws: WebSocket) => {
             player.kills = kills ?? player.kills;
             player.currentWeaponIndex = currentWeaponIndex ?? player.currentWeaponIndex;
             player.isFiring = isFiring ?? player.isFiring;
+            player.isSpectator = isSpectator ?? player.isSpectator;
             player.lastSeen = Date.now();
 
-            // Broadcast state update to everyone else in this client's level/room
+            // Broadcast state update to everyone else in this client's room
             broadcastToRoom(boundPlayerId, player.levelId, {
               type: "player:updated",
               payload: player
@@ -191,8 +203,8 @@ wss.on("connection", (ws: WebSocket) => {
               player.y = payload.y ?? player.y;
               player.angle = payload.angle ?? player.angle;
 
-              // Force absolute sync with all active players in the new level room
-              const roomPlayers = Array.from(activePlayers.values()).filter(p => p.levelId === newLevelId);
+              // Force absolute sync with all active players in the same custom room
+              const roomPlayers = Array.from(activePlayers.values()).filter(p => (p.roomId || "public") === player.roomId);
               ws.send(JSON.stringify({
                 type: "welcome",
                 payload: {

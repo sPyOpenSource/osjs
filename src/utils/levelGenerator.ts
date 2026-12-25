@@ -1,4 +1,5 @@
 import { LevelConfig } from "../types";
+import { initOpenWorldEnemies } from "./openWorldGenerator";
 
 export const LEVELS: Record<string, LevelConfig> = {
   facility: {
@@ -85,10 +86,29 @@ export const LEVELS: Record<string, LevelConfig> = {
       [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3],
     ],
   },
+  open_world: {
+    id: "open_world",
+    name: "Frontier Sector Zero",
+    description: "Vast open outdoor valley surrounded by mountain ridges. Roam freely, clear patrolling squads, and secure all 4 outpost beacons.",
+    difficulty: "CHALLENGE",
+    ceilingColor: "#1e293b",
+    floorColor: "#3f4a3c",
+    playerStartX: 40,
+    playerStartY: 43.2,
+    playerStartAngle: -Math.PI / 2, // Facing North straight toward the North Relay Tower!
+    exitX: -1,
+    exitY: -1,
+    enemyCount: 22,
+    wallGrid: [[0]],
+    isOpenWorld: true,
+  },
 };
 
 // Generates enemies at randomized empty spots, guaranteeing minimum safe spawning distance from the player start coordinates
 export function initEnemiesForLevel(levelId: string): { x: number; y: number; id: string; type: "DRONE" | "SOLDIER" | "CYBER_DEMON" }[] {
+  if (levelId === "open_world") {
+    return initOpenWorldEnemies();
+  }
   const level = LEVELS[levelId] || LEVELS.facility;
   const grid = level.wallGrid;
   const list: { x: number; y: number; id: string; type: "DRONE" | "SOLDIER" | "CYBER_DEMON" }[] = [];

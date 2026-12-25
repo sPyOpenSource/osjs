@@ -41,6 +41,7 @@ export interface PlayerState {
   planeX: number; // 2D camera projection plane values
   planeY: number;
   angle: number; // looking rotation angle (radians)
+  pitch?: number; // vertical look angle (radians, clamped)
   health: number;
   maxHealth: number;
   shield: number;
@@ -70,6 +71,41 @@ export interface LevelConfig {
   playerStartY: number;
   playerStartAngle: number;
   enemyCount: number;
+  isOpenWorld?: boolean;
+}
+
+export type TimeOfDay = "dawn" | "day" | "dusk" | "night";
+
+export interface PowerupItem {
+  id: string;
+  x: number;
+  y: number;
+  type: "HEALTH" | "AMMO" | "SHIELD";
+  emoji: string;
+  color: string;
+}
+
+export interface WorldObstacle {
+  id: string;
+  kind: "box" | "cylinder";
+  x: number;
+  y: number; // world z coordinate in Three.js
+  radius?: number; // for cylinder
+  halfW?: number; // for box (x axis)
+  halfD?: number; // for box (z/y axis)
+  height: number;
+}
+
+export interface WorldPOI {
+  id: string;
+  name: string;
+  shortName: string;
+  x: number;
+  y: number;
+  radius: number; // capture ring radius
+  type: "base" | "relay" | "reactor" | "ruins" | "watchtower";
+  capturable: boolean;
+  color: string;
 }
 
 export interface LaserTracer {
@@ -130,5 +166,7 @@ export interface RemotePlayer {
   isFiring: boolean;
   levelId: string;
   lastSeen?: number;
+  roomId?: string;
+  isSpectator?: boolean;
 }
 

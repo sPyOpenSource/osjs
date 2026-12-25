@@ -203,7 +203,7 @@ export default function RaycasterScreen({
         (container as any).msRequestFullscreen();
       }
     } else {
-      if (document.exitFullscreen) {
+      if (typeof document.exitFullscreen === "function") {
         //document.exitFullscreen();
       } else if ((document as any).webkitExitFullscreen) {
         //(document as any).webkitExitFullscreen();

@@ -42,9 +42,11 @@ import { MAX_PITCH, findTargetUnderCrosshair } from "./utils/aimHelper";
 import {
   setMuted,
   getMuted,
+  unlockAudio,
   playPistol,
   playShotgun,
   playPlasma,
+  playHitMarker,
   playSelect,
   playStep,
   playExplosion,
@@ -130,7 +132,9 @@ export default function App() {
   const [showTutorial, setShowTutorial] = useState<boolean>(true);
   const [scanlines, setScanlines] = useState<boolean>(true);
   const [reticle, setReticle] = useState<string>("scope");
-  const [mutedState, setMutedState] = useState<boolean>(true);
+  const [mutedState, setMutedState] = useState<boolean>(() => {
+    return localStorage.getItem("sfx_muted") === "true";
+  });
   const [isReloading, setIsReloading] = useState<boolean>(false);
   const isReloadingRef = useRef<boolean>(false);
   const fireTimeoutRef = useRef<number | null>(null);
@@ -213,6 +217,20 @@ export default function App() {
   useEffect(() => {
     powerupsRef.current = powerups;
   }, [powerups]);
+
+  // Sync mute state and unlock browser AudioContext on the first user interaction
+  useEffect(() => {
+    setMuted(mutedState);
+    const handleUnlock = () => {
+      unlockAudio();
+    };
+    window.addEventListener("pointerdown", handleUnlock, { passive: true });
+    window.addEventListener("keydown", handleUnlock, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", handleUnlock);
+      window.removeEventListener("keydown", handleUnlock);
+    };
+  }, [mutedState]);
 
   // Preload WebAssembly physics/terrain kernel and sync open-world geometry buffers
   useEffect(() => {
@@ -466,9 +484,15 @@ export default function App() {
   const toggleMute = () => {
     const newVal = !mutedState;
     setMutedState(newVal);
+    localStorage.setItem("sfx_muted", String(newVal));
     setMuted(newVal);
-    playSelect();
+    if (!newVal) {
+      unlockAudio();
+      playSelect();
+    }
   };
+  const toggleMuteRef = useRef<() => void>(() => {});
+  toggleMuteRef.current = toggleMute;
 
   // Setup Key and Window listeners
   const fireRef = useRef<() => void>(() => {});
@@ -527,6 +551,11 @@ export default function App() {
           const nextIdx = (playerRef.current.currentWeaponIndex + 1) % playerRef.current.weapons.length;
           selectWeaponRef.current(nextIdx);
         }
+      }
+
+      // KEY M toggles sound mute on/off
+      if (key === "m") {
+        toggleMuteRef.current();
       }
     };
 
@@ -768,6 +797,8 @@ export default function App() {
         const hitted: Enemy = targetEnemy;
         const nextHp = Math.max(0, hitted.health - curWeapon.damage);
         const isDead = nextHp <= 0;
+
+        playHitMarker();
 
         // Create spark impacts at target coords
         createSparks(hitted.x, hitted.y, hitted.type === "DRONE" ? "#e11d48" : "#fbbf24");

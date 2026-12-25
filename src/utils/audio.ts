@@ -2,19 +2,59 @@
 // Keeps state for sound toggling and lazily builds AudioContext on user interaction.
 
 let audioCtx: AudioContext | null = null;
-let isMuted = true;
+let masterGain: GainNode | null = null;
+let noiseBuffer: AudioBuffer | null = null;
+let isMuted = false;
 
 // Background ambient drone state variables
 let ambientOsc: OscillatorNode | null = null;
 let ambientOsc2: OscillatorNode | null = null;
 let ambientGain: GainNode | null = null;
 
+function ensureAudioGraph(): AudioContext | null {
+  if (!audioCtx) {
+    initAudioContext();
+  }
+  if (!audioCtx) return null;
+  if (!masterGain) {
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = 0.85;
+    masterGain.connect(audioCtx.destination);
+  }
+  if (!noiseBuffer) {
+    const length = Math.floor(audioCtx.sampleRate * 1.0);
+    noiseBuffer = audioCtx.createBuffer(1, length, audioCtx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+  }
+  if (audioCtx.state === "suspended") {
+    audioCtx.resume().catch(() => {});
+  }
+  return audioCtx;
+}
+
+export function unlockAudio() {
+  if (isMuted) return;
+  const ctx = ensureAudioGraph();
+  if (!ctx) return;
+  if (ctx.state === "running" && !ambientOsc) {
+    startAmbientDrone();
+  } else if (ctx.state === "suspended") {
+    ctx
+      .resume()
+      .then(() => {
+        if (!isMuted && !ambientOsc) startAmbientDrone();
+      })
+      .catch(() => {});
+  }
+}
+
 export function setMuted(muted: boolean) {
   isMuted = muted;
   if (!muted) {
-    if (!audioCtx) {
-      initAudioContext();
-    }
+    ensureAudioGraph();
     startAmbientDrone();
   } else {
     stopAmbientDrone();
@@ -27,7 +67,7 @@ export function getMuted(): boolean {
 
 function initAudioContext() {
   try {
-    const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+    const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (AudioContextClass) {
       audioCtx = new AudioContextClass();
     }
@@ -38,57 +78,94 @@ function initAudioContext() {
 
 function playTone(freqStart: number, freqEnd: number, duration: number, type: OscillatorType = "sine", gainValStart = 0.1) {
   if (isMuted) return;
-  if (!audioCtx) {
-    initAudioContext();
-    if (!audioCtx) return;
-  }
-  
-  if (audioCtx.state === "suspended") {
-    audioCtx.resume();
-  }
+  const ctx = ensureAudioGraph();
+  if (!ctx || !masterGain) return;
 
-  const osc = audioCtx.createOscillator();
-  const gainNode = audioCtx.createGain();
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gainNode = ctx.createGain();
 
   osc.type = type;
-  osc.frequency.setValueAtTime(freqStart, audioCtx.currentTime);
+  osc.frequency.setValueAtTime(Math.max(1, freqStart), now);
   if (freqEnd !== freqStart) {
-    osc.frequency.exponentialRampToValueAtTime(freqEnd, audioCtx.currentTime + duration);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(1, freqEnd), now + duration);
   }
 
-  gainNode.gain.setValueAtTime(gainValStart, audioCtx.currentTime);
-  gainNode.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+  gainNode.gain.setValueAtTime(gainValStart, now);
+  gainNode.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
   osc.connect(gainNode);
-  gainNode.connect(audioCtx.destination);
+  gainNode.connect(masterGain);
 
-  osc.start();
-  osc.stop(audioCtx.currentTime + duration);
+  osc.start(now);
+  osc.stop(now + duration);
 }
 
-// Crisp metallic pop for pistol shots
+function playNoiseBurst(
+  duration: number,
+  gainValStart: number,
+  filterType: BiquadFilterType = "bandpass",
+  freqStart = 1200,
+  freqEnd = 300,
+  q = 1.0
+) {
+  if (isMuted) return;
+  const ctx = ensureAudioGraph();
+  if (!ctx || !masterGain || !noiseBuffer) return;
+
+  const now = ctx.currentTime;
+  const src = ctx.createBufferSource();
+  src.buffer = noiseBuffer;
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = filterType;
+  filter.Q.setValueAtTime(q, now);
+  filter.frequency.setValueAtTime(Math.max(20, freqStart), now);
+  if (freqEnd !== freqStart) {
+    filter.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
+  }
+
+  const gainNode = ctx.createGain();
+  gainNode.gain.setValueAtTime(gainValStart, now);
+  gainNode.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+  src.connect(filter);
+  filter.connect(gainNode);
+  gainNode.connect(masterGain);
+
+  src.start(now);
+  src.stop(now + duration);
+}
+
+// Crisp ballistic pop + subtle noise snap for pistol shots
 export function playPistol() {
-  playTone(950, 150, 0.1, "triangle", 0.15);
+  if (isMuted) return;
+  playTone(680, 120, 0.09, "triangle", 0.22);
+  playNoiseBurst(0.075, 0.24, "bandpass", 2400, 700, 0.9);
 }
 
-// Deep, heavy overlapping blast for shotgun fire
+// Deep, heavy overlapping blast + concussion roar for shotgun fire
 export function playShotgun() {
   if (isMuted) return;
-  // Pellet 1 - low punch
-  playTone(280, 40, 0.25, "sawtooth", 0.18);
-  // Pellet 2 - crunch
+  playTone(190, 38, 0.28, "sawtooth", 0.26);
+  playNoiseBurst(0.32, 0.36, "lowpass", 1900, 220, 0.7);
   setTimeout(() => {
-    playTone(180, 30, 0.2, "triangle", 0.15);
-  }, 10);
-  // Pellet 3 - higher pop
-  setTimeout(() => {
-    playTone(450, 80, 0.15, "sawtooth", 0.1);
-  }, 20);
+    playNoiseBurst(0.14, 0.16, "bandpass", 3200, 900, 1.2);
+  }, 15);
 }
 
-// Fast futuristic laser chime for Plasma gun
+// Fast futuristic laser chime + energy crackle for Plasma gun
 export function playPlasma() {
-  playTone(800, 2200, 0.12, "sine", 0.08);
+  if (isMuted) return;
+  playTone(960, 2200, 0.11, "sine", 0.11);
+  playTone(540, 180, 0.1, "sawtooth", 0.09);
+  playNoiseBurst(0.06, 0.11, "highpass", 2600, 1400, 1.5);
+}
+
+// Tactile crisp hit marker tick when shots connect on enemies
+export function playHitMarker() {
+  if (isMuted) return;
+  playTone(1850, 1100, 0.045, "triangle", 0.14);
 }
 
 // Crisp mechanical pump action (back then forward clack)
@@ -148,12 +225,16 @@ export function playSelect() {
 
 // Player movement stepping bob
 export function playStep() {
-  playTone(60, 20, 0.05, "triangle", 0.04);
+  if (isMuted) return;
+  playTone(85, 35, 0.055, "triangle", 0.06);
+  playNoiseBurst(0.045, 0.055, "lowpass", 650, 200, 0.8);
 }
 
 // Heavy wall crash / kill impact
 export function playExplosion() {
-  playTone(95, 20, 0.45, "sawtooth", 0.25);
+  if (isMuted) return;
+  playTone(110, 22, 0.45, "sawtooth", 0.28);
+  playNoiseBurst(0.55, 0.34, "lowpass", 1200, 140, 0.6);
 }
 
 // Deep impact oof when player takes damage
@@ -260,34 +341,29 @@ export function playDefeat() {
 // Internal Space Station engine hum generators
 function startAmbientDrone() {
   if (isMuted) return;
-  if (!audioCtx) {
-    initAudioContext();
-    if (!audioCtx) return;
-  }
-  if (audioCtx.state === "suspended") {
-    audioCtx.resume();
-  }
+  const ctx = ensureAudioGraph();
+  if (!ctx || !masterGain) return;
 
   // Prevent multiple overlapping instances
   stopAmbientDrone();
 
   try {
-    ambientGain = audioCtx.createGain();
-    ambientGain.gain.setValueAtTime(0.0001, audioCtx.currentTime);
-    // Smooth fade in representing active cooling systems
-    ambientGain.gain.linearRampToValueAtTime(0.025, audioCtx.currentTime + 2.0);
+    ambientGain = ctx.createGain();
+    ambientGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    // Subtle atmospheric bed representing cooling fans / open wind hum
+    ambientGain.gain.linearRampToValueAtTime(0.022, ctx.currentTime + 2.0);
 
-    ambientOsc = audioCtx.createOscillator();
+    ambientOsc = ctx.createOscillator();
     ambientOsc.type = "triangle";
-    ambientOsc.frequency.setValueAtTime(51.91, audioCtx.currentTime); // Deep Ab1 hum
+    ambientOsc.frequency.setValueAtTime(51.91, ctx.currentTime); // Deep Ab1 hum
 
-    ambientOsc2 = audioCtx.createOscillator();
+    ambientOsc2 = ctx.createOscillator();
     ambientOsc2.type = "sine";
-    ambientOsc2.frequency.setValueAtTime(104.3, audioCtx.currentTime); // Ab2 slight de-tuned note
+    ambientOsc2.frequency.setValueAtTime(104.3, ctx.currentTime); // Ab2 slight detuned note
 
     ambientOsc.connect(ambientGain);
     ambientOsc2.connect(ambientGain);
-    ambientGain.connect(audioCtx.destination);
+    ambientGain.connect(masterGain);
 
     ambientOsc.start();
     ambientOsc2.start();

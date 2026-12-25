@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Officer, Faction, CampaignScenario, RelationshipRelation, AvatarStyle, RpgCharacter, Party, Quest, QuestState, EquipmentSlot, Equipment } from './types';
-import { FACTIONS, FAMOUS_OFFICERS, FAMOUS_RELATIONSHIPS, SCENARIOS, AVAILABLE_SKILLS, AVAILABLE_TRAITS } from './data';
+import { FACTIONS as DEFAULT_FACTIONS, FAMOUS_OFFICERS, FAMOUS_RELATIONSHIPS, SCENARIOS, AVAILABLE_SKILLS, AVAILABLE_TRAITS } from './data';
 import { ALL_QUESTS, INITIAL_QUEST_STATES } from './data/quests';
 import { createRpgCharacter, applyXp, validateEquipAssignment } from './utils/rpg';
 import {
@@ -13,7 +13,7 @@ import {
 } from './utils/party';
 import { pairKey } from './utils/geopolitics';
 import { completeObjective, isQuestComplete, markQuestCompleted } from './utils/quest';
-import { CoupChallenge, CoupResolution, doesFactionControlCity, resolveStarterCityName } from './utils/cityPolitics';
+import { CoupChallenge, CoupResolution, doesFactionControlCity, foundNewFaction, resolveStarterCityName } from './utils/cityPolitics';
 import OfficerCard from './components/OfficerCard';
 import AvatarRenderer from './components/AvatarRenderer';
 import TacticalMap, { CITIES, getScenarioDefaultOwnership } from './components/TacticalMap';
@@ -119,7 +119,19 @@ export default function App() {
   const [cityOwnership, setCityOwnership] = useState<Record<string, string>>(() =>
     getScenarioDefaultOwnership(SCENARIOS[0].id),
   );
-  const [diplomacyState, setDiplomacyState] = useState<DiplomacyState>(() => createInitialDiplomacyState(FACTIONS));
+  const [customFactions, setCustomFactions] = useState<Faction[]>([]);
+  const FACTIONS = useMemo(() => {
+    if (customFactions.length === 0) return DEFAULT_FACTIONS;
+    const roninIdx = DEFAULT_FACTIONS.findIndex(f => f.id === 'ronin');
+    return roninIdx >= 0
+      ? [
+          ...DEFAULT_FACTIONS.slice(0, roninIdx),
+          ...customFactions,
+          ...DEFAULT_FACTIONS.slice(roninIdx),
+        ]
+      : [...DEFAULT_FACTIONS, ...customFactions];
+  }, [customFactions]);
+  const [diplomacyState, setDiplomacyState] = useState<DiplomacyState>(() => createInitialDiplomacyState(DEFAULT_FACTIONS));
   const [activeAlertDisaster, setActiveAlertDisaster] = useState<AlertActiveDisaster | null>(null);
   const [requestedMapTab, setRequestedMapTab] = useState<{
     tab: 'svg-map' | 'cities-all' | 'city-view' | 'war-mode' | 'global-trade' | 'diplomacy' | 'disasters' | 'migrations' | 'world-2026' | '3d-viewer';
@@ -405,7 +417,48 @@ export default function App() {
         : `【招募】${officer.name} 加入队伍${joinedSuffix}`,
       ...prev,
     ].slice(0, 50));
-  }, [party, officers, relationships, diplomacyState, activePlayerFactionId, playerGold]);
+  }, [party, officers, relationships, diplomacyState, activePlayerFactionId, playerGold, FACTIONS]);
+
+  const handleFoundFaction = useCallback(
+    (input: { name: string; color: string; crest?: string }) => {
+      const founder = officers.find(o => o.id === protagonistId);
+      if (!founder) {
+        return { ok: false, error: '未找到当前主公角色。' };
+      }
+      const res = foundNewFaction({
+        founder,
+        factionName: input.name,
+        color: input.color,
+        crest: input.crest,
+        existingFactions: FACTIONS,
+        officers,
+      });
+      if (!res.ok || !res.faction || !res.nextOfficers) {
+        return { ok: false, error: res.error ?? '创立势力失败。' };
+      }
+      const created = res.faction;
+      setCustomFactions(prev => [...prev, created]);
+      setOfficers(res.nextOfficers);
+      setPlayerFactions(prev => [...prev.filter(id => id !== 'ronin' && id !== created.id), created.id]);
+      setDiplomacyState(prev => {
+        const nextRelations = { ...prev.relations };
+        for (const other of FACTIONS) {
+          if (other.id === 'ronin' || other.id === created.id) continue;
+          const key = pairKey(created.id, other.id);
+          if (nextRelations[key] === undefined) {
+            nextRelations[key] = 0;
+          }
+        }
+        return {
+          ...prev,
+          relations: nextRelations,
+        };
+      });
+      setRpgLog(prev => [`【自立势力】${founder.name} 创立新势力「${created.name}」`, ...prev].slice(0, 50));
+      return { ok: true, faction: created };
+    },
+    [officers, protagonistId, FACTIONS],
+  );
 
   // Dismiss a companion.
   const onDismiss = useCallback((officerId: string) => {
@@ -531,7 +584,7 @@ export default function App() {
       else playDrumSound();
     }
     return { ok: true, entry: result.entry };
-  }, [diplomacyState, playerGold, timestampLabel, soundEnabled, currentSeason.id]);
+  }, [diplomacyState, playerGold, timestampLabel, soundEnabled, currentSeason.id, FACTIONS]);
 
   const handleCancelDiplomaticPact = useCallback((input: {
     playerFaction: string;
@@ -546,7 +599,7 @@ export default function App() {
       pactType: input.pactType,
       timestampLabel,
     }));
-  }, [timestampLabel]);
+  }, [timestampLabel, FACTIONS]);
   
   // Roster Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -1625,6 +1678,7 @@ export default function App() {
                     setAdvisorOpen(true);
                   }}
                   onOpenCreator={() => setActiveTab('creator')}
+                  onFoundFaction={handleFoundFaction}
                 />
 
                 {/* Unified party console: manage the party (left) and recruit from the pool (right) */}
@@ -1641,6 +1695,7 @@ export default function App() {
                   relationships={relationships}
                   diplomacyState={diplomacyState}
                   playerFactionId={activePlayerFactionId}
+                  factions={FACTIONS}
                   gold={playerGold}
                   recruitNotice={recruitNotice}
                 />
@@ -2104,6 +2159,7 @@ export default function App() {
                 <TacticalMap 
                   selectedScenario={selectedScenario} 
                   officers={officers} 
+                  factions={FACTIONS}
                   onSelectOfficer={(off) => {
                     setSelectedOfficerId(off.id);
                   }}

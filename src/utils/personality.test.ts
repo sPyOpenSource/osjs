@@ -128,7 +128,7 @@ describe('officer personality & AI chat prompt builder', () => {
     assert.ok(chengduCandidates.some(o => o.id === pickedWithCrossCityPreferred?.id));
 
     // Empty city yields empty candidates and undefined pick rather than leaking external officers
-    assert.deepEqual(getSpotlightOfficerCandidates(FAMOUS_OFFICERS, 'liubei', '敦煌'), []);
-    assert.equal(pickNonSelfOfficer(FAMOUS_OFFICERS, 'liubei', 'guanyu', '敦煌'), undefined);
+    assert.deepEqual(getSpotlightOfficerCandidates(FAMOUS_OFFICERS, 'liubei', '交趾'), []);
+    assert.equal(pickNonSelfOfficer(FAMOUS_OFFICERS, 'liubei', 'guanyu', '交趾'), undefined);
   });
 });

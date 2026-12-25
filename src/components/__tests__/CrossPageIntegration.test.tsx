@@ -813,6 +813,23 @@ describe('TacticalMap Expedition Origin & Nearby Target City Filters', () => {
     );
     assert.ok(!nonLeaderOwnHtml.includes('id="btn-city-dissolve-faction"'), 'subordinate must not see Dissolve button');
     assert.ok(nonLeaderOwnHtml.includes('id="city-controller-nonleader-note"'), 'expected non-leader note on own city');
+    assert.ok(nonLeaderOwnHtml.includes('id="city-governance-card"'), 'expected governance card visible for faction-aligned player');
+
+    // 5. Non-political (ronin) protagonist: governance / city-head card stays hidden
+    const roninHtml = renderToStaticMarkup(
+      <TacticalMap
+        selectedScenario={chibiScenario}
+        officers={[...officers, makeOfficer('libai', '李白', { factionId: 'ronin' })]}
+        playerFactionId="ronin"
+        protagonistId="libai"
+        currentCityId="洛阳"
+        soundEnabled={false}
+        requestedMapTab={{ tab: 'svg-map', nonce: 1 }}
+      />,
+    );
+    assert.ok(!roninHtml.includes('id="city-governance-card"'), 'expected governance card hidden for non-political player');
+    assert.ok(!roninHtml.includes('id="select-city-head"'), 'expected city head selector hidden for non-political player');
+    assert.ok(!roninHtml.includes('id="city-head-display"'), 'expected city head display hidden for non-political player');
   });
 });
 
@@ -1189,6 +1206,27 @@ describe('ProtagonistProfile & StartMenu Self Information', () => {
     assert.ok(html.includes('id="btn-focus-self-advisor"'), 'expected advisor focus button');
     assert.ok(!html.includes('id="select-self-protagonist"'), 'expected removed protagonist switcher to stay removed');
     assert.ok(!html.includes('id="btn-edit-self-profile"'), 'expected removed edit button to stay removed');
+    assert.ok(!html.includes('id="btn-start-new-faction"'), 'expected faction-aligned protagonist not to see Start New Faction');
+
+    const roninOfficer = makeOfficer('libai', '李白', { factionId: 'ronin' });
+    const roninHtml = renderToStaticMarkup(
+      <ProtagonistProfile
+        protagonist={roninOfficer}
+        officers={[roninOfficer]}
+        factions={FACTIONS}
+        rpgCharacter={createRpgCharacter('libai')}
+        party={{ protagonistId: 'libai', companionIds: [] }}
+        relationships={[]}
+        diplomacyState={createInitialDiplomacyState(FACTIONS)}
+        scenario={SCENARIOS[1]}
+        seasonId="spring"
+        currentCityName="长安"
+        gold={1200}
+        onFoundFaction={() => ({ ok: true })}
+      />,
+    );
+    assert.ok(roninHtml.includes('id="btn-start-new-faction"'), 'expected ronin protagonist to see #btn-start-new-faction');
+    assert.ok(roninHtml.includes('自立势力'), 'expected 自立势力 label');
   });
 
   test('renders selected protagonist visual preview with radar in StartMenu', () => {
@@ -1252,9 +1290,16 @@ describe('Expanded FAMOUS_OFFICERS & FAMOUS_RELATIONSHIPS', () => {
       'zhangfei', 'zhaoyun', 'machao', 'simayi', 'zhangliao',
       'sunce', 'luxun', 'yuanshao', 'churchill', 'justinian',
       'saladin', 'banchao',
+      'dufu', 'sushi', 'liqingzhao', 'davinci', 'marcopolo', 'hypatia',
     ];
     for (const newId of expectedNewIds) {
       assert.ok(ids.includes(newId), `expected ${newId} in FAMOUS_OFFICERS`);
+    }
+
+    const roninIds = ['libai', 'banchao', 'dufu', 'sushi', 'liqingzhao', 'davinci', 'marcopolo', 'hypatia'];
+    for (const roninId of roninIds) {
+      const officer = FAMOUS_OFFICERS.find(o => o.id === roninId);
+      assert.equal(officer?.factionId, 'ronin', `expected ${roninId} to be non-political (ronin)`);
     }
 
     const officerIdSet = new Set(ids);

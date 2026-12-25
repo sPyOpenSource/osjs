@@ -1,9 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Brain,
   Coins,
   Compass,
   Crown,
+  Flag,
   Flame,
   Gem,
   Handshake,
@@ -30,6 +31,7 @@ import {
 import { DiplomacyState } from '../utils/diplomacy';
 import { getRating } from '../utils/rating';
 import { MAX_LEVEL, xpForLevel } from '../utils/rpg';
+import { FOUNDABLE_FACTION_PALETTE } from '../utils/cityPolitics';
 import { applySeasonalOfficerModifiers, SEASONS, SeasonId } from '../utils/seasons';
 import { getPromotionInfo } from './OfficerCard';
 import AvatarRenderer from './AvatarRenderer';
@@ -53,6 +55,11 @@ export interface ProtagonistProfileProps {
   onSelectProtagonist?: (officerId: string) => void;
   onFocusAdvisor?: (officer: Officer) => void;
   onOpenCreator?: () => void;
+  onFoundFaction?: (input: { name: string; color: string; crest?: string }) => {
+    ok: boolean;
+    error?: string;
+    faction?: Faction;
+  };
 }
 
 const STAT_META: Array<{
@@ -225,7 +232,32 @@ export default function ProtagonistProfile({
   quests = [],
   questStates = [],
   onFocusAdvisor,
+  onFoundFaction,
 }: ProtagonistProfileProps) {
+  const [showFoundForm, setShowFoundForm] = useState(false);
+  const [newFactionName, setNewFactionName] = useState('');
+  const [newFactionCrest, setNewFactionCrest] = useState('');
+  const [newFactionColor, setNewFactionColor] = useState<string>(FOUNDABLE_FACTION_PALETTE[0].color);
+  const [foundError, setFoundError] = useState<string | null>(null);
+  const isNonPolitical = protagonist.factionId === 'ronin';
+
+  const handleSubmitFoundFaction = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onFoundFaction) return;
+    const res = onFoundFaction({
+      name: newFactionName,
+      color: newFactionColor,
+      crest: newFactionCrest || undefined,
+    });
+    if (!res.ok) {
+      setFoundError(res.error ?? '创立势力失败');
+      return;
+    }
+    setFoundError(null);
+    setNewFactionName('');
+    setNewFactionCrest('');
+    setShowFoundForm(false);
+  };
   const faction = useMemo(
     () => factions.find(f => f.id === protagonist.factionId) ?? factions[factions.length - 1],
     [factions, protagonist.factionId],
@@ -371,6 +403,18 @@ export default function ProtagonistProfile({
         </div>
 
         <div className="self-profile-actions">
+          {isNonPolitical && onFoundFaction && (
+            <Button
+              id="btn-start-new-faction"
+              onClick={() => {
+                setShowFoundForm(prev => !prev);
+                setFoundError(null);
+              }}
+            >
+              <Flag size={14} />
+              <span>自立势力</span>
+            </Button>
+          )}
           {onFocusAdvisor && (
             <Button
               id="btn-focus-self-advisor"
@@ -382,6 +426,88 @@ export default function ProtagonistProfile({
           )}
         </div>
       </header>
+
+      {isNonPolitical && onFoundFaction && showFoundForm && (
+        <form
+          id="found-faction-form"
+          onSubmit={handleSubmitFoundFaction}
+          className="flex flex-wrap items-end gap-3 p-3.5 rounded-xl border border-amber-500/35 bg-slate-950/80"
+        >
+          <div className="flex-1 min-w-[160px]">
+            <label htmlFor="input-new-faction-name" className="block text-[10px] font-mono text-slate-400 mb-1">
+              新势力名称
+            </label>
+            <input
+              id="input-new-faction-name"
+              type="text"
+              maxLength={16}
+              value={newFactionName}
+              onChange={e => {
+                setNewFactionName(e.target.value);
+                if (foundError) setFoundError(null);
+              }}
+              placeholder="如：青莲盟"
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-500/60"
+            />
+          </div>
+          <div className="w-[76px]">
+            <label htmlFor="input-new-faction-crest" className="block text-[10px] font-mono text-slate-400 mb-1">
+              徽记
+            </label>
+            <input
+              id="input-new-faction-crest"
+              type="text"
+              maxLength={2}
+              value={newFactionCrest}
+              onChange={e => setNewFactionCrest(e.target.value)}
+              placeholder={newFactionName.trim().slice(0, 1) || '旗'}
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-center text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-500/60"
+            />
+          </div>
+          <div>
+            <span className="block text-[10px] font-mono text-slate-400 mb-1">旗帜配色</span>
+            <div className="flex items-center gap-1.5">
+              {FOUNDABLE_FACTION_PALETTE.map(swatch => (
+                <button
+                  key={swatch.id}
+                  id={`btn-faction-color-${swatch.id}`}
+                  type="button"
+                  title={swatch.label}
+                  aria-label={swatch.label}
+                  aria-pressed={newFactionColor === swatch.color}
+                  onClick={() => setNewFactionColor(swatch.color)}
+                  className={`w-6 h-6 rounded-full border-2 transition-transform cursor-pointer ${
+                    newFactionColor === swatch.color
+                      ? 'border-white scale-110'
+                      : 'border-slate-700 hover:scale-105'
+                  }`}
+                  style={{ backgroundColor: swatch.color }}
+                />
+              ))}
+            </div>
+          </div>
+          <div className="flex items-center gap-2 ml-auto">
+            <Button id="btn-confirm-found-faction" type="submit">
+              确立势力
+            </Button>
+            <Button
+              id="btn-cancel-found-faction"
+              type="button"
+              onClick={() => {
+                setShowFoundForm(false);
+                setFoundError(null);
+              }}
+            >
+              取消
+            </Button>
+          </div>
+          {foundError && (
+            <p className="w-full text-[11px] text-rose-300 m-0" role="alert">
+              {foundError}
+            </p>
+          )}
+        </form>
+      )}
 
       {/* Compact Single-Line Telemetry Ribbon */}
       <div className="self-profile-ribbon">

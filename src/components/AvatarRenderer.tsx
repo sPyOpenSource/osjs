@@ -57,7 +57,8 @@ export default function AvatarRenderer({ style, size = 120 }: AvatarRendererProp
         <img
           src={style.portrait}
           alt="武将画像"
-          className="w-full h-full object-cover select-none"
+          className="w-full h-full object-cover object-top select-none"
+          referrerPolicy="no-referrer"
           draggable={false}
         />
       ) : (

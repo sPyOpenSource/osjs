@@ -1,5 +1,5 @@
 import React from 'react';
-import { Officer } from '../types';
+import { Faction, Officer } from '../types';
 import { FACTIONS } from '../data';
 import { Shield, Swords, Brain, Scroll, Sparkles, type LucideIcon } from 'lucide-react';
 import Button from './Button';
@@ -8,6 +8,7 @@ import { MAX_COMPANIONS, RecruitRefusal } from '../utils/party';
 
 interface RecruitPoolProps {
   officers: Officer[];
+  factions?: Faction[];
   atLimit: boolean;
   onRecruit: (officerId: string) => void;
   refusalsByOfficerId?: Record<string, RecruitRefusal>;
@@ -34,6 +35,7 @@ function topStat(officer: Officer): [keyof Officer['stats'], number] {
 
 export default function RecruitPool({
   officers,
+  factions = FACTIONS,
   atLimit,
   onRecruit,
   refusalsByOfficerId,
@@ -42,6 +44,8 @@ export default function RecruitPool({
   if (officers.length === 0) {
     return <p className="trade-muted text-sm">无可招募武将</p>;
   }
+  const factionsById =
+    factions === FACTIONS ? FACTIONS_BY_ID : new Map(factions.map((faction) => [faction.id, faction]));
 
   return (
     <div>
@@ -54,7 +58,7 @@ export default function RecruitPool({
         {officers.map((officer) => {
           const [statKey, statVal] = topStat(officer);
           const { icon: Icon, label } = STAT_DISPLAY[statKey];
-          const factionName = FACTIONS_BY_ID.get(officer.factionId)?.name || officer.factionId;
+          const factionName = factionsById.get(officer.factionId)?.name || officer.factionId;
           const rating = getRating(statVal);
           const refusal = refusalsByOfficerId?.[officer.id];
           const isRefused = Boolean(refusal?.refused);

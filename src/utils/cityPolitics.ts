@@ -241,6 +241,107 @@ export function assignCityHead(
   return { ok: true, nextCityHeads, movedFromCityId };
 }
 
+export const FOUNDABLE_FACTION_PALETTE: ReadonlyArray<{
+  id: string;
+  label: string;
+  color: string;
+}> = [
+  { id: 'jade', label: '青玉', color: '#2dd4bf' },
+  { id: 'amber', label: '赤金', color: '#f59e0b' },
+  { id: 'violet', label: '玄紫', color: '#a78bfa' },
+  { id: 'coral', label: '朱绯', color: '#fb7185' },
+  { id: 'sky', label: '苍穹', color: '#38bdf8' },
+  { id: 'lime', label: '苍翠', color: '#84cc16' },
+];
+
+export interface FoundFactionInput {
+  founder: Officer;
+  factionName: string;
+  crest?: string;
+  color?: string;
+  description?: string;
+  existingFactions: Faction[];
+  officers: Officer[];
+}
+
+export interface FoundFactionResult {
+  ok: boolean;
+  error?: string;
+  faction?: Faction;
+  nextFactions?: Faction[];
+  nextOfficers?: Officer[];
+}
+
+/**
+ * Allow a non-political (`ronin`) officer to found a brand-new faction.
+ * Inserts the new faction immediately before `'ronin'` so callers assuming
+ * `'ronin'` sits at the end of the faction array continue to work cleanly.
+ */
+export function foundNewFaction({
+  founder,
+  factionName,
+  crest,
+  color,
+  description,
+  existingFactions,
+  officers,
+}: FoundFactionInput): FoundFactionResult {
+  if (founder.factionId !== 'ronin') {
+    return { ok: false, error: '仅在野（无所属）人物可自立新势力。' };
+  }
+  const trimmedName = factionName.trim();
+  if (!trimmedName) {
+    return { ok: false, error: '请输入新势力名称。' };
+  }
+  if (trimmedName.length > 16) {
+    return { ok: false, error: '势力名称不可超过 16 个字符。' };
+  }
+  const duplicate = existingFactions.some(
+    f => f.name.trim().toLowerCase() === trimmedName.toLowerCase(),
+  );
+  if (duplicate) {
+    return { ok: false, error: `「${trimmedName}」已存在，请更换名称。` };
+  }
+
+  let index = 1;
+  while (existingFactions.some(f => f.id === `custom_${index}`)) {
+    index += 1;
+  }
+  const newId = `custom_${index}`;
+  const chosenColor = color?.trim() || FOUNDABLE_FACTION_PALETTE[0].color;
+  const chosenCrest = crest?.trim().slice(0, 2) || trimmedName.slice(0, 1);
+
+  const faction: Faction = {
+    id: newId,
+    name: trimmedName,
+    ruler: founder.name,
+    color: chosenColor,
+    crest: chosenCrest,
+    description: description?.trim() || `由 ${founder.name} 在野自立的新兴势力。`,
+  };
+
+  const roninIdx = existingFactions.findIndex(f => f.id === 'ronin');
+  const nextFactions =
+    roninIdx >= 0
+      ? [
+          ...existingFactions.slice(0, roninIdx),
+          faction,
+          ...existingFactions.slice(roninIdx),
+        ]
+      : [...existingFactions, faction];
+
+  const nextOfficers = officers.map(officer =>
+    officer.id === founder.id ? { ...officer, factionId: newId } : officer,
+  );
+
+  return {
+    ok: true,
+    faction,
+    nextFactions,
+    nextOfficers,
+  };
+}
+
 /**
  * Release a city from `factionId` (back to unowned `ronin`) when it no longer has
  * an appointed head (太守) belonging to `factionId`.

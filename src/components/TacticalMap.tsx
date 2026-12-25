@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Officer, Faction, CampaignScenario, RpgCharacter, Quest, QuestState } from '../types';
-import { FACTIONS } from '../data';
+import { FACTIONS as DEFAULT_FACTIONS } from '../data';
 import { INITIAL_QUEST_STATES } from '../data/quests';
 import { nextIncompleteObjective } from '../utils/quest';
 import { motion, AnimatePresence } from 'motion/react';
@@ -258,7 +258,7 @@ export interface ActiveMapFactionSummary {
 
 export function getActiveMapFactions(
   cityOwnership: Record<string, string>,
-  factions: Faction[] = FACTIONS,
+  factions: Faction[] = DEFAULT_FACTIONS,
   cities: City[] = CITIES,
 ): { activeFactions: ActiveMapFactionSummary[]; neutralCount: number } {
   const counts: Record<string, number> = {};
@@ -713,6 +713,7 @@ interface TacticalMapProps {
   onStartCoupDuel?: (challenge: CoupChallenge) => void;
   coupResolution?: CoupResolution | null;
   initialCityHeads?: Record<string, string>;
+  factions?: Faction[];
 }
 
 export default function TacticalMap({ 
@@ -755,6 +756,7 @@ export default function TacticalMap({
   onStartCoupDuel,
   coupResolution,
   initialCityHeads,
+  factions: FACTIONS = DEFAULT_FACTIONS,
 }: TacticalMapProps) {
   const [mapTab, setMapTab] = useState<'svg-map' | 'cities-all' | 'city-view' | 'war-mode' | 'global-trade' | 'diplomacy' | 'disasters' | 'migrations' | 'world-2026' | '3d-viewer'>(
     () => requestedMapTab?.tab ?? 'svg-map'
@@ -3742,7 +3744,14 @@ export default function TacticalMap({
                   strokeWidth="1.25" 
                 />
 
-                <PoliticalTerritories cities={CITIES} ownership={cityOwnership} factionFilter={selectedFactionFilter} />
+                <PoliticalTerritories
+                  cities={CITIES}
+                  ownership={cityOwnership}
+                  factionFilter={selectedFactionFilter}
+                  colorOverrides={Object.fromEntries(
+                    FACTIONS.filter(f => f.id.startsWith('custom_')).map(f => [f.id, f.color]),
+                  )}
+                />
 
                 {/* Inland Seas and Major Water Bodies */}
                 {/* Mediterranean Sea */}
@@ -4944,67 +4953,72 @@ export default function TacticalMap({
                 </div>
               )}
 
-              <div className="bg-slate-900/45 border border-slate-900 rounded-xl px-3.5 py-2.5 space-y-2 text-xs">
-                <div className="flex justify-between items-center">
-                  <span className="text-slate-400 font-mono inline-flex items-center gap-1">
-                    <Flag size={11} className="text-amber-500" />
-                    执政
-                  </span>
-                  <span className="font-serif font-bold" style={{ color: selectedCityController.color }}>
-                    {selectedCityController.name} · {selectedCityController.ruler}
-                  </span>
-                </div>
-                {(cityActionState.isUnowned || cityActionState.isOwnCity) && claimFactionId !== 'ronin' ? (
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/70">
-                    <label htmlFor="select-city-head" className="text-slate-400 font-mono shrink-0">
-                      太守
-                    </label>
-                    <div className="flex items-center gap-1.5 min-w-0 flex-1 justify-end">
-                      <select
-                        id="select-city-head"
-                        value={
-                          selectedCityHeadOfficer && selectedCityHeadOfficer.factionId === claimFactionId
-                            ? selectedCityHeadOfficer.id
-                            : ''
-                        }
-                        onChange={e => handleAssignCityHead(selectedCity.id, e.target.value)}
-                        className="max-w-[190px] w-full bg-slate-950/90 border border-slate-700/80 rounded-md px-2 py-1 text-[11px] font-sans text-slate-200 focus:outline-none focus:border-amber-500/60"
-                        title={
-                          cityActionState.isUnowned
-                            ? `任命一名 ${bannerFaction.name} 将领出任太守后方可占领`
-                            : `指定 ${bannerFaction.name} 将领担任城池太守`
-                        }
-                      >
-                        <option value="">
-                          {selectedCityHeadOfficer && selectedCityHeadOfficer.factionId !== claimFactionId
-                            ? `${selectedCityHeadOfficer.name}（非本势力，请改任）`
-                            : claimFactionOfficers.length === 0
-                              ? '暂无空闲太守'
-                              : cityActionState.isUnowned
-                                ? '未任命（占领需太守）'
-                                : '未任命（将脱离本势力）'}
-                        </option>
-                        {claimFactionOfficers.map(o => (
-                          <option key={o.id} value={o.id}>
-                            {o.name} (统{o.stats.leadership} 政{o.stats.politics})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex justify-between items-center pt-2 border-t border-slate-800/70">
-                    <span className="text-slate-400 font-mono">太守</span>
-                    <span
-                      id="city-head-display"
-                      className="font-serif font-semibold"
-                      style={{ color: selectedCityHeadOfficer ? selectedCityController.color : undefined }}
-                    >
-                      {selectedCityHeadOfficer ? selectedCityHeadOfficer.name : '暂无'}
+              {cityActionState.activePlayerFactionId !== 'ronin' && (
+                <div
+                  id="city-governance-card"
+                  className="bg-slate-900/45 border border-slate-900 rounded-xl px-3.5 py-2.5 space-y-2 text-xs"
+                >
+                  <div className="flex justify-between items-center">
+                    <span className="text-slate-400 font-mono inline-flex items-center gap-1">
+                      <Flag size={11} className="text-amber-500" />
+                      执政
+                    </span>
+                    <span className="font-serif font-bold" style={{ color: selectedCityController.color }}>
+                      {selectedCityController.name} · {selectedCityController.ruler}
                     </span>
                   </div>
-                )}
-              </div>
+                  {(cityActionState.isUnowned || cityActionState.isOwnCity) && claimFactionId !== 'ronin' ? (
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/70">
+                      <label htmlFor="select-city-head" className="text-slate-400 font-mono shrink-0">
+                        太守
+                      </label>
+                      <div className="flex items-center gap-1.5 min-w-0 flex-1 justify-end">
+                        <select
+                          id="select-city-head"
+                          value={
+                            selectedCityHeadOfficer && selectedCityHeadOfficer.factionId === claimFactionId
+                              ? selectedCityHeadOfficer.id
+                              : ''
+                          }
+                          onChange={e => handleAssignCityHead(selectedCity.id, e.target.value)}
+                          className="max-w-[190px] w-full bg-slate-950/90 border border-slate-700/80 rounded-md px-2 py-1 text-[11px] font-sans text-slate-200 focus:outline-none focus:border-amber-500/60"
+                          title={
+                            cityActionState.isUnowned
+                              ? `任命一名 ${bannerFaction.name} 将领出任太守后方可占领`
+                              : `指定 ${bannerFaction.name} 将领担任城池太守`
+                          }
+                        >
+                          <option value="">
+                            {selectedCityHeadOfficer && selectedCityHeadOfficer.factionId !== claimFactionId
+                              ? `${selectedCityHeadOfficer.name}（非本势力，请改任）`
+                              : claimFactionOfficers.length === 0
+                                ? '暂无空闲太守'
+                                : cityActionState.isUnowned
+                                  ? '未任命（占领需太守）'
+                                  : '未任命（将脱离本势力）'}
+                          </option>
+                          {claimFactionOfficers.map(o => (
+                            <option key={o.id} value={o.id}>
+                              {o.name} (统{o.stats.leadership} 政{o.stats.politics})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex justify-between items-center pt-2 border-t border-slate-800/70">
+                      <span className="text-slate-400 font-mono">太守</span>
+                      <span
+                        id="city-head-display"
+                        className="font-serif font-semibold"
+                        style={{ color: selectedCityHeadOfficer ? selectedCityController.color : undefined }}
+                      >
+                        {selectedCityHeadOfficer ? selectedCityHeadOfficer.name : '暂无'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Stationed officers listing */}
               <div className="space-y-2">

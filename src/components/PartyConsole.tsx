@@ -6,7 +6,7 @@ import type {
   RelationshipRelation,
   RpgCharacter,
 } from '../types';
-import { FACTIONS } from '../data';
+import { FACTIONS as DEFAULT_FACTIONS } from '../data';
 import type { DiplomacyState } from '../utils/diplomacy';
 import {
   getForeignRecruitCost,
@@ -37,6 +37,7 @@ interface PartyConsoleProps {
   relationships?: RelationshipRelation[];
   diplomacyState?: DiplomacyState;
   playerFactionId?: string;
+  factions?: import('../types').Faction[];
   gold?: number;
   recruitNotice?: RecruitNotice | null;
 }
@@ -54,6 +55,7 @@ export default function PartyConsole({
   relationships,
   diplomacyState,
   playerFactionId,
+  factions = DEFAULT_FACTIONS,
   gold,
   recruitNotice,
 }: PartyConsoleProps) {
@@ -88,12 +90,23 @@ export default function PartyConsole({
               relationships,
               diplomacyState,
               playerFactionId,
-              factions: FACTIONS,
+              factions,
               gold,
             }),
           ]),
         )
       : undefined;
+
+  const visibleRecruitable = refusalsByOfficerId
+    ? recruitable.filter(candidate => {
+        const refusal = refusalsByOfficerId[candidate.id];
+        return !(
+          refusal?.refused &&
+          (refusal.kind === 'rival' || refusal.kind === 'hostile_faction')
+        );
+      })
+    : recruitable;
+  const hiddenUnhirableCount = recruitable.length - visibleRecruitable.length;
 
   return (
     <section className="party-console" aria-label="队伍控制台">
@@ -121,9 +134,14 @@ export default function PartyConsole({
               {`同伴 ${party.companionIds.length}/${MAX_COMPANIONS}`}
             </span>
           </header>
-          {playerFactionId && (
+          {(playerFactionId || hiddenUnhirableCount > 0) && (
             <p className="recruit-pool-hint" data-testid="recruit-pool-hint">
-              跨势力延揽须缔结同盟、友善邦交（≥30）或主公深交，并支重金礼聘；在野武将可直接招募。
+              {playerFactionId
+                ? '跨势力延揽须缔结同盟、友善邦交（≥30）或主公深交，并支重金礼聘；在野武将可直接招募。'
+                : ''}
+              {hiddenUnhirableCount > 0
+                ? `${playerFactionId ? ' ' : ''}已隐藏 ${hiddenUnhirableCount} 名不可招募武将。`
+                : ''}
             </p>
           )}
           {recruitNotice && (
@@ -136,7 +154,8 @@ export default function PartyConsole({
             </p>
           )}
           <RecruitPool
-            officers={recruitable}
+            officers={visibleRecruitable}
+            factions={factions}
             atLimit={atLimit}
             onRecruit={onRecruit}
             refusalsByOfficerId={refusalsByOfficerId}

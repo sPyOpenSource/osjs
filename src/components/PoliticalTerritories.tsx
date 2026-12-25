@@ -9,9 +9,15 @@ interface Props {
   cities: readonly TerritorySite[];
   ownership: Record<string, string>;
   factionFilter: string;
+  colorOverrides?: Record<string, string>;
 }
 
-export default function PoliticalTerritories({ cities, ownership, factionFilter }: Props) {
+export default function PoliticalTerritories({
+  cities,
+  ownership,
+  factionFilter,
+  colorOverrides,
+}: Props) {
   const territories = useMemo(() => createMapTerritories(cities), [cities]);
   const frontierBorders = useMemo(
     () => createTerritoryBorders(cities, ownership),
@@ -24,13 +30,15 @@ export default function PoliticalTerritories({ cities, ownership, factionFilter 
         const owner = ownership[cityId] || 'ronin';
         const focused = factionFilter === 'all' || factionFilter === owner;
         const isNeutral = owner === 'ronin';
+        const fill =
+          colorOverrides?.[owner] ?? `var(--color-country-${owner}, var(--color-country-ronin))`;
         return (
           <g key={cityId}>
             <path
               data-territory-city={cityId}
               data-territory-owner={owner}
               d={path}
-              fill={`var(--color-country-${owner}, var(--color-country-ronin))`}
+              fill={fill}
               fillOpacity={focused ? (isNeutral ? 0.16 : 0.6) : 0.05}
               stroke="var(--color-map-territory-border)"
               strokeOpacity={focused ? 0.14 : 0.04}

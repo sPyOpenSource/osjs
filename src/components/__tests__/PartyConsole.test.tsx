@@ -248,7 +248,7 @@ describe('PartyConsole', () => {
     assert.ok(!roster.includes('data-testid="party-card-caocao"'));
   });
 
-  test('renders inline refusal indicators and refusal alert banner inside recruit pane', () => {
+  test('hides rival and hostile-faction officers from recruit pane while keeping hirable officers and refusal alert banner', () => {
     const sunquan = makeOfficer('sunquan', '孙权', { factionId: 'wu' });
     const caocao = makeOfficer('caocao', '曹操', { factionId: 'wei' });
     const simayi = makeOfficer('simayi', '司马懿', { factionId: 'wei' });
@@ -284,11 +284,11 @@ describe('PartyConsole', () => {
     assert.ok(!rosterPane.includes('data-testid="recruit-refusal-banner"'));
     assert.ok(recruit.includes('data-testid="recruit-refusal-banner"'));
     assert.ok(recruit.includes('曹操 与主公 刘备 系生平宿敌，断然拒召。'));
-    assert.ok(recruit.includes('data-testid="recruit-refusal-caocao"'));
-    assert.ok(recruit.includes('宿敌拒召'));
-    assert.ok(recruit.includes('data-testid="recruit-refusal-simayi"'));
-    assert.ok(recruit.includes('猜忌冷淡·拒召'));
+    assert.ok(!recruit.includes('data-testid="recruit-card-caocao"'));
+    assert.ok(!recruit.includes('data-testid="recruit-card-simayi"'));
+    assert.ok(recruit.includes('data-testid="recruit-card-sunquan"'));
     assert.ok(!recruit.includes('data-testid="recruit-refusal-sunquan"'));
+    assert.ok(recruit.includes('已隐藏 2 名不可招募武将'));
   });
 
   test('excludes officers already in playerFactionId from recruit pool unless player is ronin', () => {

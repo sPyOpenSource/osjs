@@ -10,6 +10,7 @@ import {
   doesFactionControlAnyCity,
   doesFactionControlCity,
   evaluateWarSiegeOutcome,
+  foundNewFaction,
   getCityControllerActionState,
   hasFactionCityHead,
   isCityNeighborOfFaction,
@@ -653,6 +654,7 @@ test('createDefaultCityHeads assigns unique matching/leader heads per city at st
     { id: 'jingzhou', name: '荆州', basePopulation: 160000 },
     { id: 'chengdu', name: '成都', basePopulation: 170000 },
     { id: 'shule', name: '疏勒', basePopulation: 60000 },
+    { id: 'jiaozhi', name: '交趾', basePopulation: 50000 },
   ];
   const ownership = {
     xuchang: 'wei',
@@ -661,6 +663,7 @@ test('createDefaultCityHeads assigns unique matching/leader heads per city at st
     jingzhou: 'shu',
     chengdu: 'ronin',
     shule: 'ronin',
+    jiaozhi: 'ronin',
   };
 
   const heads = createDefaultCityHeads({
@@ -678,7 +681,8 @@ test('createDefaultCityHeads assigns unique matching/leader heads per city at st
   assert.equal(heads.jingzhou, 'liubei');
   // Matching ronin officer heads their home city; unowned city without ronin match stays open
   assert.equal(heads.shule, 'banchao');
-  assert.equal(heads.chengdu, undefined);
+  assert.equal(heads.chengdu, 'sushi');
+  assert.equal(heads.jiaozhi, undefined);
   // Every assigned officer serves at most one city
   const assignedValues = Object.values(heads);
   assert.equal(new Set(assignedValues).size, assignedValues.length);
@@ -732,6 +736,61 @@ test('releaseCityIfHeadless removes a city from its faction when it has no head 
   assert.equal(otherFaction.released, false);
   assert.equal(otherFaction.nextOwnership.luoyang, 'wei');
 });
+
+test('foundNewFaction allows only ronin officers to start a unique new faction placed before ronin', () => {
+  const libai = FAMOUS_OFFICERS.find(o => o.id === 'libai')!;
+  const liubei = FAMOUS_OFFICERS.find(o => o.id === 'liubei')!;
+
+  // Non-ronin officer cannot found a new faction
+  const blocked = foundNewFaction({
+    founder: liubei,
+    factionName: '新汉',
+    existingFactions: FACTIONS,
+    officers: FAMOUS_OFFICERS,
+  });
+  assert.equal(blocked.ok, false);
+
+  // Empty name rejected
+  const emptyName = foundNewFaction({
+    founder: libai,
+    factionName: '   ',
+    existingFactions: FACTIONS,
+    officers: FAMOUS_OFFICERS,
+  });
+  assert.equal(emptyName.ok, false);
+
+  // Duplicate existing faction name rejected
+  const dupName = foundNewFaction({
+    founder: libai,
+    factionName: '蜀汉',
+    existingFactions: FACTIONS,
+    officers: FAMOUS_OFFICERS,
+  });
+  assert.equal(dupName.ok, false);
+
+  // Valid ronin founding succeeds and inserts before 'ronin'
+  const created = foundNewFaction({
+    founder: libai,
+    factionName: '青莲盟',
+    crest: '莲',
+    color: '#2dd4bf',
+    existingFactions: FACTIONS,
+    officers: FAMOUS_OFFICERS,
+  });
+  assert.equal(created.ok, true);
+  assert.ok(created.faction && created.nextFactions && created.nextOfficers);
+  assert.equal(created.faction.name, '青莲盟');
+  assert.equal(created.faction.ruler, libai.name);
+  assert.equal(created.faction.crest, '莲');
+  assert.equal(created.faction.color, '#2dd4bf');
+  assert.equal(created.nextFactions[created.nextFactions.length - 1].id, 'ronin');
+  const updatedFounder = created.nextOfficers.find(o => o.id === 'libai')!;
+  assert.equal(updatedFounder.factionId, created.faction.id);
+  assert.equal(isOfficerFactionLeader(updatedFounder, created.faction), true);
+  // Input array stays unmutated
+  assert.equal(FAMOUS_OFFICERS.find(o => o.id === 'libai')?.factionId, 'ronin');
+});
+
 
 
 

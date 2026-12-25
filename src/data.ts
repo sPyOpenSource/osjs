@@ -44,6 +44,12 @@ const zhangfeiPortrait = '/portraits/zhangfei.jpg';
 const zhaoyunPortrait = '/portraits/zhaoyun.jpg';
 const simayiPortrait = '/portraits/simayi.jpg';
 const suncePortrait = '/portraits/sunce.jpg';
+const dufuPortrait = '/portraits/dufu.jpg';
+const sushiPortrait = '/portraits/sushi.jpg';
+const liqingzhaoPortrait = '/portraits/liqingzhao.jpg';
+const davinciPortrait = '/portraits/davinci.jpg';
+const marcopoloPortrait = '/portraits/marcopolo.jpg';
+const hypatiaPortrait = '/portraits/hypatia.jpg';
 
 export const FACTIONS: Faction[] = [
   {
@@ -2010,6 +2016,186 @@ export const FAMOUS_OFFICERS: Officer[] = [
     traits: ['征服者 (远征军行军速度与士气大幅提升，攻击异域要塞有额外斩获)', '奇谋定远 (投笔从戎，善于以少胜多并通使西域诸邦)'],
     skills: ['奇袭 (穿越丛林灌木发动奔袭，无视城墙防守防线)', '混乱 (施展诡诈奇策瘫痪敌军，智力高者成功率更高)', '火计 (点燃目标区域地格，火焰随风方向蔓延)'],
     biography: '东汉名将、外交家，班固之弟。曾叹“大丈夫当立功异域”，投笔从戎以三十六人夜袭匈奴使营，经略西域三十一年重开丝绸之路，受封定远侯。'
+  },
+  {
+    id: 'dufu',
+    name: '杜甫',
+    gender: 'Male',
+    styleName: '子美 · 诗圣',
+    englishName: 'Du Fu (Poet Sage)',
+    origin: '盛唐长安 · 少陵野老',
+    isGlobalLeader: false,
+    factionId: 'ronin',
+    homeCity: '长安',
+    avatarStyle: {
+      portrait: dufuPortrait,
+      hairColor: '#1e293b',
+      hairStyle: 'Long Bound Mane',
+      armorColor: '#475569',
+      accessory: 'Jade Pendant',
+      expression: 'Melancholic Wise',
+      bgGradient: 'from-slate-900 via-stone-900 to-zinc-950'
+    },
+    stats: {
+      leadership: 58,
+      force: 46,
+      intelligence: 95,
+      politics: 86,
+      charisma: 96
+    },
+    traits: ['仁德 (提升声望与信赖程度)', '诗史沉郁 (安抚流民、凝聚民心，内政治安与粮产稳步提升)'],
+    skills: ['鼓舞 (振奋己方军心，恢复士气并缓解疲惫)', '治疗 (恢复重伤士兵的编制数并激发高昂士气)', '混乱 (施展诡诈奇策瘫痪敌军，智力高者成功率更高)'],
+    biography: '唐代伟大的现实主义诗人，字子美，自号少陵野老，世称“诗圣”。与李白齐名“李杜”，历尽安史之乱而忧国忧民，其诗被称为“诗史”，以仁心与风骨感召四方。'
+  },
+  {
+    id: 'sushi',
+    name: '苏轼',
+    gender: 'Male',
+    styleName: '子瞻 · 东坡居士',
+    englishName: 'Su Shi (Su Dongpo)',
+    origin: '巴蜀眉山 · 成都',
+    isGlobalLeader: false,
+    factionId: 'ronin',
+    homeCity: '成都',
+    avatarStyle: {
+      portrait: sushiPortrait,
+      hairColor: '#0f172a',
+      hairStyle: 'Topknot Scholar',
+      armorColor: '#0f766e',
+      accessory: 'Feather Fan',
+      expression: 'Brilliant Calm',
+      bgGradient: 'from-teal-950 via-slate-900 to-zinc-950'
+    },
+    stats: {
+      leadership: 66,
+      force: 52,
+      intelligence: 96,
+      politics: 92,
+      charisma: 98
+    },
+    traits: ['旷达通才 (兼通诗词书画与水利民政，逆境中士气不坠)', '仁德 (提升声望与信赖程度)'],
+    skills: ['水计 (引河水灌淹敌营或打乱水军阵型)', '鼓舞 (振奋己方军心，恢复士气并缓解疲惫)', '挑衅 (强迫目标敌军失去冷静，暴露出防守破绽)'],
+    biography: '北宋文豪、书画家与治理名臣，字子瞻，号东坡居士。一生数度贬谪而豁达如初，所到之处兴修水利、疏浚西湖、惠泽百姓，堪称文人风流与济世之才兼备的旷世奇才。'
+  },
+  {
+    id: 'liqingzhao',
+    name: '李清照',
+    gender: 'Female',
+    styleName: '易安居士 · 千古第一才女',
+    englishName: 'Li Qingzhao',
+    origin: '江南建业 · 易安居士',
+    isGlobalLeader: false,
+    factionId: 'ronin',
+    homeCity: '建业',
+    avatarStyle: {
+      portrait: liqingzhaoPortrait,
+      hairColor: '#1e1b4b',
+      hairStyle: 'Classic Hairpin Bun',
+      armorColor: '#be123c',
+      accessory: 'Golden Hairpin',
+      expression: 'Refined Poise',
+      bgGradient: 'from-rose-950 via-slate-900 to-indigo-950'
+    },
+    stats: {
+      leadership: 52,
+      force: 40,
+      intelligence: 97,
+      politics: 78,
+      charisma: 99
+    },
+    traits: ['婉约清音 (洞悉人心虚实，外交说服与名望传播极具感召力)', '神算 (奇门陷阱与火计策略之成功率、杀伤力大幅增强)'],
+    skills: ['挑衅 (强迫目标敌军失去冷静，暴露出防守破绽)', '鼓舞 (振奋己方军心，恢复士气并缓解疲惫)', '混乱 (施展诡诈奇策瘫痪敌军，智力高者成功率更高)'],
+    biography: '宋代著名女词人，号易安居士，婉约派宗师。既能写“争渡，争渡”的明丽少女情怀，亦能吟“生当作人杰，死亦为鬼雄”的慷慨豪气，才情与风骨独步千古。'
+  },
+  {
+    id: 'davinci',
+    name: '达·芬奇',
+    gender: 'Male',
+    styleName: '文艺复兴通才',
+    englishName: 'Leonardo da Vinci',
+    origin: '意大利半岛 · 罗马',
+    isGlobalLeader: false,
+    factionId: 'ronin',
+    homeCity: '罗马',
+    avatarStyle: {
+      portrait: davinciPortrait,
+      hairColor: '#94a3b8',
+      hairStyle: 'Flowing Elder Hair',
+      armorColor: '#7c2d12',
+      accessory: 'Brass Astrolabe',
+      expression: 'Curious Genius',
+      bgGradient: 'from-amber-950 via-slate-900 to-stone-950'
+    },
+    stats: {
+      leadership: 64,
+      force: 55,
+      intelligence: 100,
+      politics: 84,
+      charisma: 94
+    },
+    traits: ['神算 (奇门陷阱与火计策略之成功率、杀伤力大幅增强)', '鬼才工匠 (精通攻城器械、筑城防御与科学发明，极大提升守城与研发效率)'],
+    skills: ['奇袭 (穿越丛林灌木发动奔袭，无视城墙防守防线)', '火计 (点燃目标区域地格，火焰随风方向蔓延)', '混乱 (施展诡诈奇策瘫痪敌军，智力高者成功率更高)'],
+    biography: '意大利文艺复兴最伟大的通才，集画家、雕塑家、工程师、解剖学家与发明家于一身。从《蒙娜丽莎》到飞行器、装甲车设计图，不受任何君主束缚，以无尽好奇探索真理。'
+  },
+  {
+    id: 'marcopolo',
+    name: '马可·波罗',
+    gender: 'Male',
+    styleName: '丝路行者 · 威尼斯旅人',
+    englishName: 'Marco Polo',
+    origin: '丝绸之路 · 敦煌',
+    isGlobalLeader: false,
+    factionId: 'ronin',
+    homeCity: '敦煌',
+    avatarStyle: {
+      portrait: marcopoloPortrait,
+      hairColor: '#451a03',
+      hairStyle: 'Traveler Waves',
+      armorColor: '#b45309',
+      accessory: 'Merchant Compass',
+      expression: 'Brilliant Calm',
+      bgGradient: 'from-amber-950 via-emerald-950 to-slate-950'
+    },
+    stats: {
+      leadership: 68,
+      force: 62,
+      intelligence: 90,
+      politics: 88,
+      charisma: 95
+    },
+    traits: ['丝路通商 (横跨欧亚商道，大幅提高城池贸易收益与异域联络能力)', '征服者 (远征军行军速度与士气大幅提升，攻击异域要塞有额外斩获)'],
+    skills: ['奇袭 (穿越丛林灌木发动奔袭，无视城墙防守防线)', '鼓舞 (振奋己方军心，恢复士气并缓解疲惫)', '挑衅 (强迫目标敌军失去冷静，暴露出防守破绽)'],
+    biography: '威尼斯传奇旅行家与商人。历经千辛沿着丝绸之路东抵大都，游历东方十七载，著《马可·波罗游记》向欧洲揭开东方文明的神秘面纱，成为连接东西方世界的桥梁。'
+  },
+  {
+    id: 'hypatia',
+    name: '希帕蒂娅',
+    gender: 'Female',
+    styleName: '星海女哲人 · 亚历山大港学者',
+    englishName: 'Hypatia of Alexandria',
+    origin: '埃及尼罗河口 · 亚历山大港',
+    isGlobalLeader: false,
+    factionId: 'ronin',
+    homeCity: '亚历山大港',
+    avatarStyle: {
+      portrait: hypatiaPortrait,
+      hairColor: '#1f2937',
+      hairStyle: 'Grecian Braided Crown',
+      armorColor: '#4338ca',
+      accessory: 'Bronze Astrolabe',
+      expression: 'Serene Wisdom',
+      bgGradient: 'from-indigo-950 via-slate-900 to-cyan-950'
+    },
+    stats: {
+      leadership: 60,
+      force: 44,
+      intelligence: 99,
+      politics: 85,
+      charisma: 97
+    },
+    traits: ['神算 (奇门陷阱与火计策略之成功率、杀伤力大幅增强)', '星辰启蒙 (精通天文、数学与哲学，提升城池科研与谋略稳定性)'],
+    skills: ['混乱 (施展诡诈奇策瘫痪敌军，智力高者成功率更高)', '鼓舞 (振奋己方军心，恢复士气并缓解疲惫)', '治疗 (恢复重伤士兵的编制数并激发高昂士气)'],
+    biography: '古罗马后期亚历山大港杰出的女数学家、天文学家与新柏拉图主义哲学家。超然于教派与王权纷争之外，在灯塔与图书馆之间传授理性与星辰之学，成为自由思想的象征。'
   }
 ];
 
@@ -2139,7 +2325,20 @@ export const FAMOUS_RELATIONSHIPS: RelationshipRelation[] = [
   { fromOfficerId: 'churchill', toOfficerId: 'einstein', type: 'Trust' },
   { fromOfficerId: 'justinian', toOfficerId: 'caesar', type: 'Trust' },
   { fromOfficerId: 'saladin', toOfficerId: 'ardashir', type: 'Trust' },
-  { fromOfficerId: 'banchao', toOfficerId: 'kanishka', type: 'Trust' }
+  { fromOfficerId: 'banchao', toOfficerId: 'kanishka', type: 'Trust' },
+  // 新增在野名士羁绊
+  { fromOfficerId: 'dufu', toOfficerId: 'libai', type: 'Confidant' },
+  { fromOfficerId: 'libai', toOfficerId: 'dufu', type: 'Confidant' },
+  { fromOfficerId: 'dufu', toOfficerId: 'lishimin', type: 'Trust' },
+  { fromOfficerId: 'sushi', toOfficerId: 'libai', type: 'Confidant' },
+  { fromOfficerId: 'sushi', toOfficerId: 'tangbohu', type: 'Trust' },
+  { fromOfficerId: 'liqingzhao', toOfficerId: 'libai', type: 'Confidant' },
+  { fromOfficerId: 'liqingzhao', toOfficerId: 'xiaoqiao', type: 'Trust' },
+  { fromOfficerId: 'davinci', toOfficerId: 'einstein', type: 'Confidant' },
+  { fromOfficerId: 'davinci', toOfficerId: 'caesar', type: 'Trust' },
+  { fromOfficerId: 'marcopolo', toOfficerId: 'banchao', type: 'Trust' },
+  { fromOfficerId: 'hypatia', toOfficerId: 'einstein', type: 'Confidant' },
+  { fromOfficerId: 'hypatia', toOfficerId: 'marcus_aurelius', type: 'Trust' }
 ];
 
 export const SCENARIOS: CampaignScenario[] = [

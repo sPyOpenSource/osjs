@@ -3416,7 +3416,7 @@ export default function TacticalMap({
           playerFactions={
             initialPlayerFactions && initialPlayerFactions.length > 0
               ? initialPlayerFactions
-              : [ownFactionId]
+              : ownFactionId ? [ownFactionId] : []
           }
           playerFactionId={ownFactionId}
           diplomacyState={diplomacyState ?? createInitialDiplomacyState(FACTIONS)}

@@ -187,7 +187,10 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
   const flightAltitudeRef = useRef<number>(0);
   const targetFlightAltitudeRef = useRef<number>(0);
   const carYawAngleRef = useRef<number>(0);
-  const playerHeadingInitializedRef = useRef(false);
+  const worldHeadingRef = useRef<number>(0);
+  const steerInputRef = useRef<number>(0);
+  const lateralVelRef = useRef<number>(0);
+  const bodyRollRef = useRef<number>(0);
   const isRejoiningTrackRef = useRef<boolean>(false);
   const [isOffTrack, setIsOffTrack] = useState<boolean>(false);
   const [flightAltDisplay, setFlightAltDisplay] = useState<number>(0);
@@ -686,8 +689,10 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     collisionFXRef.current = fxManager;
 
     renderer.render(scene, camera);
+    containerRef.current?.setAttribute("data-scene-ready", "1");
 
     return () => {
+      containerRef.current?.removeAttribute("data-scene-ready");
       window.removeEventListener("resize", handleResize);
       fxManager.dispose();
       collisionFXRef.current = null;
@@ -748,7 +753,11 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
 
     trackPositionRef.current = 0;
     playerXRef.current = 0;
-    playerHeadingInitializedRef.current = false;
+    worldHeadingRef.current = 0;
+    carYawAngleRef.current = 0;
+    steerInputRef.current = 0;
+    lateralVelRef.current = 0;
+    bodyRollRef.current = 0;
     speedRef.current = 0;
     rmpRef.current = 1000;
     gearRef.current = 1;
@@ -1045,36 +1054,39 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     };
   }, [isPlaying]);
 
-  useEffect(() => {
-    if (!import.meta.env.DEV) return;
-    const debug = {
-      get state() {
-        const points = threePointsRef.current;
-        const road = points?.length ? samplePlayerRoad(points, trackPositionRef.current, segmentLength) : null;
-        return { position: trackPositionRef.current, lateral: playerXRef.current, heading: carYawAngleRef.current,
-          worldX: road ? road.x + road.rightX * playerXRef.current * roadWidth * 1.05 : 0 };
-      },
-      setDrivingState(position: number, speed: number, heading: number) {
-        trackPositionRef.current = position;
-        playerXRef.current = 0;
-        speedRef.current = speed;
-        carYawAngleRef.current = heading;
-        playerHeadingInitializedRef.current = true;
-        isRejoiningTrackRef.current = false;
-        keysPressedRef.current = {};
-      },
-    };
-    const target = window as Window & { __game?: typeof debug };
-    target.__game = debug;
-    return () => { if (target.__game === debug) delete target.__game; };
-  }, []);
-
   // Main high-performance simulation and rendering game loop
   useEffect(() => {
     if (!isPlaying || isCountdown) return;
 
     let animId: number;
     let lastTime = performance.now();
+
+    if (import.meta.env.DEV) {
+      (window as any).__game = {
+        get state() {
+          const pts = threePointsRef.current;
+          const road = pts && pts.length > 0
+            ? samplePlayerRoad(pts, trackPositionRef.current, segmentLength)
+            : { x: 0, heading: 0, rightX: -1 };
+          return {
+            position: trackPositionRef.current,
+            lateral: playerXRef.current,
+            heading: worldHeadingRef.current,
+            worldX: road.x + road.rightX * playerXRef.current * roadWidth * 1.05,
+          };
+        },
+        setDrivingState(position: number, speed: number, heading: number) {
+          trackPositionRef.current = position;
+          speedRef.current = speed;
+          worldHeadingRef.current = heading;
+          playerXRef.current = 0;
+          steerInputRef.current = 0;
+          lateralVelRef.current = 0;
+          bodyRollRef.current = 0;
+          isRejoiningTrackRef.current = false;
+        },
+      };
+    }
 
     const loop = (time: number) => {
       const dt = Math.min(0.1, (time - lastTime) / 1000); // delta time capped to bypass slow frames
@@ -1090,15 +1102,21 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       const brake = KEYS.DOWN.some(k => keysPressedRef.current[k]) || KEYS.HANDBRAKE.some(k => keysPressedRef.current[k]);
       const steeringLeft = KEYS.LEFT.some(k => keysPressedRef.current[k]);
       const steeringRight = KEYS.RIGHT.some(k => keysPressedRef.current[k]);
-      const offroad = Math.abs(playerXRef.current) > 1.05;
+      const offroad = Math.abs(playerXRef.current) > 1.08;
+      const inGravel = offroad && Math.abs(playerXRef.current) <= 1.75;
+      const isFlyingActive = !!(currentCar.isFlyingCar && isFlightModeRef.current);
+
+      // Surface-dependent speed & acceleration caps (VTOL flight ignores ground surfaces)
+      const surfaceTopSpeedMult = isFlyingActive || !offroad ? 1.0 : (inGravel ? 0.50 : 0.40);
+      const surfaceAccelMult = isFlyingActive || !offroad ? 1.0 : (inGravel ? 0.42 : 0.35);
+      const effectiveTopSpeed = topSpeedCap * surfaceTopSpeedMult;
 
       // High Performance Friction & Acceleration coefficient curves
       let accelPower = 0;
       if (throttle) {
         // Base Acceleration 0-100 time in seconds maps to power multiplier
-        // More upgrades (represented inside baseStats.acceleration) increases acceleration power
         const accelerationFactor = 5.5 / baseStats.acceleration; 
-        accelPower = 110 * accelerationFactor; 
+        accelPower = 110 * accelerationFactor * surfaceAccelMult; 
         // SpaceX Sub-Orbital Cold-Gas Rocket boost when in flight mode!
         if (currentCar.isFlyingCar && isFlightModeRef.current) {
           accelPower *= 1.25;
@@ -1112,14 +1130,13 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         deceleration = 320 * brakeFactor;
       }
 
-      const isFlyingActive = !!(currentCar.isFlyingCar && isFlightModeRef.current);
       if (offroad) {
         if (isFlyingActive) {
           // Anti-gravity VTOL sky flight completely frictionless!
           deceleration += 0;
         } else {
-          // Off-track terrain has natural light rolling resistance without trapping or halting the car!
-          deceleration += 6;
+          // Realistic gravel trap & grass rolling resistance drag (heavily sluggish without stranding car at 0 km/h)
+          deceleration += inGravel ? 28 : 34;
           if (speedRef.current > 70 && Math.random() < 0.005) {
             requestCrewChiefRadio("running wide");
           }
@@ -1129,10 +1146,14 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         setIsOffTrack(offroad);
       }
 
-      // Compute Speed updates
+      // Compute Speed updates with smooth drag down to off-track top speed limit
       let newSpeed = speed + (accelPower - deceleration) * dt;
       if (newSpeed < 0) newSpeed = 0;
       if (newSpeed > topSpeedCap) newSpeed = topSpeedCap;
+      if (newSpeed > effectiveTopSpeed) {
+        const excessDrop = (newSpeed - effectiveTopSpeed) * Math.min(1, 2.2 * dt);
+        newSpeed = Math.max(effectiveTopSpeed, newSpeed - excessDrop - 45 * dt);
+      }
       speedRef.current = newSpeed;
 
       if (newSpeed > speedRecordRef.current) {
@@ -1140,42 +1161,66 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         setSpeedRecord(speedRecordRef.current);
       }
 
-      // Compute Horizontal Steering & Lateral Gs
-      // Lateral grip determines peak steering maneuverability before slipping takes over
+      // Manual steering torque (-1 = left, +1 = right). Releasing keys stops turning and NEVER auto-corrects heading.
+      const rawSteer = (steeringRight ? 1 : 0) - (steeringLeft ? 1 : 0);
+      if (rawSteer !== 0) {
+        isRejoiningTrackRef.current = false;
+      }
+      const steerRate = rawSteer !== 0 ? 7.5 : 10.5;
+      steerInputRef.current += (rawSteer - steerInputRef.current) * (1 - Math.exp(-steerRate * dt));
+      if (Math.abs(steerInputRef.current) < 0.002 && rawSteer === 0) {
+        steerInputRef.current = 0;
+      }
+
+      // Speed-sensitive manual turn rate (zero pivot when parked; softer response on gravel/grass)
       const gripFactor = baseStats.grip / 1.7;
-      const speedFactor = isFlyingActive ? 1.15 : (newSpeed > 10 ? Math.min(1.4, Math.max(0.45, 130 / (newSpeed + 25))) : 0.65);
-      const steeringForce = 2.65 * gripFactor * speedFactor;
-      
-      if (steeringLeft) {
-        isRejoiningTrackRef.current = false;
-      }
-      if (steeringRight) {
-        isRejoiningTrackRef.current = false;
+      const lowSpeedRamp = isFlyingActive ? 1.0 : THREE.MathUtils.clamp(newSpeed / 36, 0, 1);
+      const highSpeedScale = isFlyingActive ? 1.05 : Math.min(1.15, Math.max(0.68, 175 / (newSpeed + 50)));
+      const surfaceGripMult = isFlyingActive || !offroad ? 1.0 : (inGravel ? 0.72 : 0.62);
+      const maxTurnRate = 1.05 * gripFactor * highSpeedScale * lowSpeedRamp * surfaceGripMult;
+      const turnRate = -steerInputRef.current * maxTurnRate; // positive = turning left (+X)
+
+      // Drive forward along the car's world-relative heading using stepPlayerSteering (no auto-steering or curve correction)
+      const forwardDist = (newSpeed / 3.6) * 100 * dt;
+      const pts = threePointsRef.current;
+      if (pts && pts.length > 0) {
+        const nextState = stepPlayerSteering(
+          pts,
+          trackPositionRef.current,
+          playerXRef.current,
+          worldHeadingRef.current,
+          forwardDist,
+          turnRate,
+          dt,
+          segmentLength,
+          roadWidth * 1.05
+        );
+        trackPositionRef.current = nextState.position;
+        playerXRef.current = nextState.lateral;
+        worldHeadingRef.current = THREE.MathUtils.clamp(nextState.heading, -1.22, 1.22);
+      } else {
+        trackPositionRef.current += forwardDist;
+        worldHeadingRef.current = THREE.MathUtils.clamp(worldHeadingRef.current + turnRate * dt, -1.22, 1.22);
       }
 
-      // Move in the car's own heading, never along the road's changing tangent.
-      const drivingPoints = threePointsRef.current;
-      if (drivingPoints && drivingPoints.length > 0) {
-        if (!playerHeadingInitializedRef.current) {
-          carYawAngleRef.current = samplePlayerRoad(drivingPoints, trackPositionRef.current, segmentLength).heading;
-          playerHeadingInitializedRef.current = true;
-        }
-        const turn = ((steeringLeft ? 1 : 0) - (steeringRight ? 1 : 0)) * steeringForce * 0.35;
-        const next = stepPlayerSteering(drivingPoints, trackPositionRef.current, playerXRef.current,
-          carYawAngleRef.current, (newSpeed / 3.6) * 100 * dt, turn, dt, segmentLength, roadWidth * 1.05);
-        trackPositionRef.current = next.position;
-        playerXRef.current = next.lateral;
-        carYawAngleRef.current = next.heading;
-      }
+      // Keep carYawAngleRef synced as relative visual offset for telemetry/compatibility
+      lateralVelRef.current = -turnRate;
+      carYawAngleRef.current = 0;
 
-      // Voluntary track rejoin (if requested via R key or HUD button)
-      if (isRejoiningTrackRef.current) {
-        if (drivingPoints && drivingPoints.length > 0) {
-          carYawAngleRef.current = samplePlayerRoad(drivingPoints, trackPositionRef.current, segmentLength).heading;
-        }
+      // Realistic lateral G-force body roll (grounded cars lean OUTWARD; VTOL aircraft banks INTO turns)
+      const targetRoll = isFlyingActive
+        ? THREE.MathUtils.clamp(-turnRate * 0.24, -0.22, 0.22)
+        : THREE.MathUtils.clamp(turnRate * 0.062, -0.055, 0.055);
+      bodyRollRef.current += (targetRoll - bodyRollRef.current) * (1 - Math.exp(-8.0 * dt));
+
+      // Voluntary track rejoin ONLY when explicitly requested via R key or HUD button
+      if (isRejoiningTrackRef.current && pts && pts.length > 0) {
+        const localRoad = samplePlayerRoad(pts, trackPositionRef.current, segmentLength);
         playerXRef.current += (0 - playerXRef.current) * Math.min(1, 4.5 * dt);
-        if (Math.abs(playerXRef.current) < 0.04) {
+        worldHeadingRef.current += (localRoad.heading - worldHeadingRef.current) * Math.min(1, 4.0 * dt);
+        if (Math.abs(playerXRef.current) < 0.04 && Math.abs(localRoad.heading - worldHeadingRef.current) < 0.02) {
           playerXRef.current = 0;
+          worldHeadingRef.current = localRoad.heading;
           isRejoiningTrackRef.current = false;
         }
       }
@@ -1188,12 +1233,9 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         if (descend) targetFlightAltitudeRef.current = Math.max(15, targetFlightAltitudeRef.current - 180 * dt);
       }
 
-      // Real-time smooth animation angle for Cockpit Steering Wheel
-      let targetSteerAngle = 0;
-      if (steeringLeft) targetSteerAngle = -85;
-      else if (steeringRight) targetSteerAngle = 85;
-
-      steerAngleRef.current += (targetSteerAngle - steerAngleRef.current) * Math.min(1, 16 * dt);
+      // Cockpit steering wheel angle synced directly with manual steering input
+      const targetSteerAngle = steerInputRef.current * 85;
+      steerAngleRef.current += (targetSteerAngle - steerAngleRef.current) * (1 - Math.exp(-16 * dt));
 
       if (steeringWheelRef.current) {
         steeringWheelRef.current.style.transform = `rotate(${steerAngleRef.current}deg)`;
@@ -1207,8 +1249,6 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       if (wheelRpmRef.current) {
         wheelRpmRef.current.textContent = String(Math.round(rmpRef.current));
       }
-
-      // The road can bend away from an unsteered car; no automatic curve following.
 
       // Vast open landscape exploration limits (terrain field is 21,000 units wide)
       // Never force the car into the track! Soft boundary at the outer horizon limit
@@ -1267,7 +1307,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
 
       // Corner screech simulator when tires slide sliding
       const isScreeching = (steeringLeft || steeringRight) && newSpeed > 100 && (Math.abs(playerXRef.current) > 0.85 || Math.random() < 0.2);
-      if (tireScreechGainNodeRef.current && audioContextRef.current && !isMuted) {
+      if (tireScreechGainNodeRef.current && !isMuted) {
         tireScreechGainNodeRef.current.gain.setValueAtTime(isScreeching ? 0.06 : 0, audioContextRef.current.currentTime);
       }
 
@@ -1508,11 +1548,15 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         const pPrev2 = getWrappedPt(pIdx - 2);
         const pNext3 = getWrappedPt(pIdx + 3);
         if (pCurrent && pNext && pPrev2 && pNext3) {
-          // Smooth chord tangent avoids micro-snaps across segment boundaries
+          // Smooth chord tangent for road surface placement only (NEVER turns the player)
           const forwardDir = new THREE.Vector3().subVectors(pNext3, pPrev2).normalize();
           const rightDir = new THREE.Vector3().crossVectors(forwardDir, new THREE.Vector3(0, 1, 0)).normalize();
-          // True vehicle heading direction with smooth yaw steering
-          const headingDir = new THREE.Vector3(Math.sin(carYawAngleRef.current), forwardDir.y, Math.cos(carYawAngleRef.current)).normalize();
+          // True world-relative vehicle heading direction (holds angle without auto-correction)
+          const headingDir = new THREE.Vector3(
+            Math.sin(worldHeadingRef.current),
+            forwardDir.y,
+            Math.cos(worldHeadingRef.current)
+          ).normalize();
           const player3DPos = new THREE.Vector3().lerpVectors(pCurrent, pNext, pRatio);
           const carLateralOffset = playerXRef.current * roadWidth * 1.05;
           player3DPos.addScaledVector(rightDir, carLateralOffset);
@@ -1531,14 +1575,10 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
           playerCar.position.copy(player3DPos);
           playerCar.lookAt(new THREE.Vector3().addVectors(player3DPos, headingDir));
           
-          // Steering lean/roll + collision impact recoil applied to carModel child
+          // Smooth outward suspension roll + collision impact recoil applied to carModel child
           const carModel = playerCar.getObjectByName("carModel");
           if (carModel) {
-            let steerRotation = 0;
-            if (steeringLeft) steerRotation = -0.045;
-            if (steeringRight) steerRotation = 0.045;
-            const baseRoll = isFlying ? steerRotation * 3.2 : steerRotation;
-            carModel.rotation.z = baseRoll + pImpact.roll * 0.55;
+            carModel.rotation.z = bodyRollRef.current + pImpact.roll * 0.55;
             carModel.rotation.x = pImpact.pitch * 0.35;
             carModel.rotation.y = pImpact.yaw * 0.42;
           }
@@ -1560,12 +1600,10 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
                 spinGroup.rotateX(spinDelta);
               }
               
-              // Front wheels steer beautifully depending on keys pressed!
+              // Front wheels rotate smoothly in exact sync with progressive steering wheel input
               if (wGroup.name === "fl" || wGroup.name === "fr") {
-                let targetSteerY = 0;
-                if (steeringLeft) targetSteerY = 0.35;
-                else if (steeringRight) targetSteerY = -0.35;
-                wGroup.rotation.y += (targetSteerY - wGroup.rotation.y) * 0.22;
+                const targetSteerY = -steerInputRef.current * 0.36;
+                wGroup.rotation.y += (targetSteerY - wGroup.rotation.y) * (1 - Math.exp(-14 * dt));
               }
             });
 
@@ -1678,6 +1716,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
           if (cameraView === "chase") {
             const dist = isFlying ? 420 : 360;
             const height = isFlying ? 220 : 180;
+            // Chase camera tracks the car's actual world heading with zero artificial straightening
             const camHeading = headingDir.clone().normalize();
             const targetCamPos = player3DPos.clone().sub(camHeading.multiplyScalar(dist));
             targetCamPos.y += height;
@@ -1797,7 +1836,6 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       
       // Render the high fidelity 3D viewport
       renderer.render(scene, camera);
-      if (containerRef.current) containerRef.current.dataset.sceneReady = "1";
     }
 
     animId = requestAnimationFrame(loop);

@@ -6,19 +6,104 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
+// Per-model cooldown timestamps after hitting 429 / RESOURCE_EXHAUSTED quota limits
+const modelCooldownUntil = new Map<string, number>();
+
+// Dedicated v1beta client for Gemini 3.8 TTS (gemini-3.8-flash-lite-tts)
+const audioAi = process.env.GEMINI_API_KEY
+  ? new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: "v1beta",
+      httpOptions: {
+        headers: {
+          "User-Agent": "aistudio-build",
+        },
+      },
+    })
+  : null;
+
+function cleanSpokenRadioText(raw: string): string {
+  return String(raw || "")
+    .replace(/^(Race Engineer|Pit Wall|Trackside Crew)\s*:\s*/i, "")
+    .replace(/^["']+|["']+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isQuotaExhaustedError(err: any): { isQuota: boolean; cooldownMs: number } {
+  const errMsg = String(err?.message || err || "");
+  const isQuota =
+    err?.status === 429 ||
+    errMsg.includes('"code":429') ||
+    errMsg.includes("RESOURCE_EXHAUSTED") ||
+    errMsg.toLowerCase().includes("quota");
+  if (!isQuota) return { isQuota: false, cooldownMs: 0 };
+  const delayMatch = errMsg.match(/retryDelay["']?\s*[:=]\s*["']?(\d+)s/i);
+  const cooldownMs = delayMatch
+    ? Math.min(Math.max(parseInt(delayMatch[1], 10) * 1000, 60_000), 12 * 3600_000)
+    : 30 * 60_000;
+  return { isQuota: true, cooldownMs };
+}
+
+async function synthesizeRadioVoice(spokenText: string): Promise<{ audioBase64?: string; audioMimeType?: string }> {
+  const ttsModel = "gemini-3.8-flash-lite-tts";
+  if (!audioAi || !spokenText || (modelCooldownUntil.get(ttsModel) ?? 0) > Date.now()) {
+    return {};
+  }
+  try {
+    const interaction = await audioAi.interactions.create({
+      model: ttsModel,
+      input: [
+        {
+          type: "text",
+          text: spokenText,
+          annotations: [
+            {
+              type: "speech_metadata",
+              style: "Calm, crisp Formula 1 race engineer over pit wall team radio, concise and urgent",
+            },
+          ],
+        },
+      ],
+      response_format: { type: "audio" },
+      generation_config: {
+        speech_config: [
+          {
+            language: "en-US",
+            voice: "Charon",
+          },
+        ],
+      },
+      store: false,
+    });
+    const audio = interaction.output_audio;
+    if (audio?.data) {
+      return {
+        audioBase64: audio.data,
+        audioMimeType: audio.mime_type || "audio/wav",
+      };
+    }
+  } catch (err: any) {
+    const { isQuota, cooldownMs } = isQuotaExhaustedError(err);
+    if (isQuota) {
+      modelCooldownUntil.set(ttsModel, Date.now() + cooldownMs);
+    }
+  }
+  return {};
+}
+
 async function startServer() {
   const app = express();
   const PORT = 3000;
 
   app.use(express.json());
 
-  // API Route for Gemini Race Engineer (with telemetry critique)
+  // API Route for Gemini Race Engineer (with telemetry critique + optional real TTS radio voice)
   app.post("/api/race-engineer", async (req, res) => {
-    const { trackName = "track", carName = "car", speed = 0, sector = 1, lap = 1, trackPosition = 1, eventType = "telemetry", lapTimes = [], upgrades = {} } = req.body || {};
+    const { trackName = "track", carName = "car", speed = 0, sector = 1, lap = 1, trackPosition = 1, eventType = "telemetry", lapTimes = [], upgrades = {}, tts = false } = req.body || {};
     try {
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) {
-        // Fallback response with trackside immersion if API Key is missing.
         let defaultFeedback = `Trackside Crew: "Copy that, watch the rumble strips on the exit."`;
         let defaultAdvice = "Stay focused on conserving cornering speed.";
 
@@ -32,9 +117,11 @@ async function startServer() {
           defaultFeedback = `Trackside Crew: "For ${trackName}, upgrading the Drivetrain and Aerodynamics will maximize high-speed stability."`;
         }
 
+        const spokenText = cleanSpokenRadioText(defaultFeedback);
         return res.json({
           feedback: defaultFeedback,
-          advice: defaultAdvice + " (Configure your GEMINI_API_KEY in Secrets for live AI race engineering radio)."
+          advice: defaultAdvice,
+          spokenText
         });
       }
 
@@ -72,13 +159,17 @@ Please respond strictly in a single JSON block with "feedback" and "advice" fiel
 }
 `;
 
-      // Highly robust fallback model chain with retry loop to shield from 503 High Demand errors
+      // Skip models currently cooling down after hitting quota/rate limits (avoids repeated 429 errors & latency)
       let response;
       const modelsToTry = ["gemini-3.5-flash", "gemini-flash-latest", "gemini-3.1-flash-lite"];
+      const now = Date.now();
       let lastError: any = null;
 
       for (const model of modelsToTry) {
-        // Try up to 2 times for each model in case of transient network hiccups
+        if ((modelCooldownUntil.get(model) ?? 0) > now) {
+          continue;
+        }
+        // Try up to 2 times only for transient non-quota hiccups
         for (let attempt = 1; attempt <= 2; attempt++) {
           try {
             response = await ai.models.generateContent({
@@ -93,9 +184,24 @@ Please respond strictly in a single JSON block with "feedback" and "advice" fiel
             }
           } catch (err: any) {
             lastError = err;
-            console.warn(`Attempt ${attempt} failed with model ${model}. Error:`, err?.message || err);
+            const errMsg = String(err?.message || err || "");
+            const isQuotaError =
+              err?.status === 429 ||
+              errMsg.includes('"code":429') ||
+              errMsg.includes("RESOURCE_EXHAUSTED") ||
+              errMsg.toLowerCase().includes("quota");
+
+            if (isQuotaError) {
+              // Parse server retryDelay (e.g. "39679s") or default to 30 minutes
+              const delayMatch = errMsg.match(/retryDelay["']?\s*[:=]\s*["']?(\d+)s/i);
+              const cooldownMs = delayMatch
+                ? Math.min(Math.max(parseInt(delayMatch[1], 10) * 1000, 60_000), 12 * 3600_000)
+                : 30 * 60_000;
+              modelCooldownUntil.set(model, Date.now() + cooldownMs);
+              break; // Never retry immediately on quota exhaustion
+            }
+
             if (attempt < 2) {
-              // Wait 150ms before retrying on the same model
               await new Promise(resolve => setTimeout(resolve, 150));
             }
           }
@@ -104,22 +210,29 @@ Please respond strictly in a single JSON block with "feedback" and "advice" fiel
       }
 
       if (!response) {
-        throw lastError || new Error("All fallback models in the chain failed.");
+        throw lastError || new Error("All race engineer models are temporarily unavailable.");
       }
 
       const responseText = response.text || "{}";
+      let feedback = "Pit Wall: Sounding clear. Keep hitting those markers.";
+      let advice = "Focus on carrying speed through the mid-corner transitions.";
       try {
         const parsed = JSON.parse(responseText.trim());
-        res.json({
-          feedback: parsed.feedback || "Pit Wall: Sounding clear. Keep hitting those markers.",
-          advice: parsed.advice || "Focus on carrying speed through the mid-corner transitions."
-        });
-      } catch (err) {
-        res.json({
-          feedback: responseText,
-          advice: "Keep the throttle pinned out of the chicane."
-        });
+        feedback = parsed.feedback || feedback;
+        advice = parsed.advice || advice;
+      } catch {
+        feedback = responseText;
+        advice = "Keep the throttle pinned out of the chicane.";
       }
+
+      const spokenText = cleanSpokenRadioText(feedback);
+      const voice = tts ? await synthesizeRadioVoice(spokenText) : {};
+      res.json({
+        feedback,
+        advice,
+        spokenText,
+        ...voice
+      });
     } catch (error: any) {
       // Gracefully handle Gemini API transient limits / high demand to keep user immersion flawless
       console.log("Telemetry Radio Info: Gemini API offline or exhausted. Seamlessly activating high-fidelity offline telemetry feedback loop.");
@@ -147,9 +260,13 @@ Please respond strictly in a single JSON block with "feedback" and "advice" fiel
         fallbackAdvice = "Consider upgrading your Drivetrain and Aerodynamics to optimize high-speed downforce and response.";
       }
 
+      const spokenText = cleanSpokenRadioText(fallbackFeedback);
+      const voice = tts ? await synthesizeRadioVoice(spokenText) : {};
       res.json({
         feedback: fallbackFeedback,
-        advice: fallbackAdvice
+        advice: fallbackAdvice,
+        spokenText,
+        ...voice
       });
     }
   });

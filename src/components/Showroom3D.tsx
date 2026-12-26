@@ -54,20 +54,15 @@ export default function Showroom3D({ car }: Showroom3DProps) {
     localStorage.setItem("rr3_showroom_audio_active", String(nextVal));
 
     if (!nextVal) {
-      try {
-        if (mainOscRef.current) mainOscRef.current.stop();
-        if (subOscRef.current) subOscRef.current.stop();
-        if (subHumRef.current) subHumRef.current.stop();
-        if (modOscRef.current) modOscRef.current.stop();
-        if (audioContextRef.current) {
-          audioContextRef.current.close();
-        }
-      } catch (err) {}
+      const ctx = audioContextRef.current;
       audioContextRef.current = null;
-      mainOscRef.current = null;
-      subOscRef.current = null;
-      subHumRef.current = null;
-      modOscRef.current = null;
+      if (mainOscRef.current) { try { mainOscRef.current.stop(); } catch {} mainOscRef.current = null; }
+      if (subOscRef.current) { try { subOscRef.current.stop(); } catch {} subOscRef.current = null; }
+      if (subHumRef.current) { try { subHumRef.current.stop(); } catch {} subHumRef.current = null; }
+      if (modOscRef.current) { try { modOscRef.current.stop(); } catch {} modOscRef.current = null; }
+      if (ctx && ctx.state !== "closed") {
+        try { ctx.close().catch(() => {}); } catch {}
+      }
       setAudioFeedbackOn(false);
     }
   };
@@ -160,11 +155,11 @@ export default function Showroom3D({ car }: Showroom3DProps) {
 
     const handleUserInteractionStart = () => {
       const ctx = audioContextRef.current;
-      if (ctx) {
+      if (ctx && ctx.state !== "closed") {
         if (ctx.state === "suspended") {
           ctx.resume().then(() => {
             setAudioFeedbackOn(true);
-          });
+          }).catch(() => {});
         } else if (ctx.state === "running") {
           setAudioFeedbackOn(true);
         }
@@ -180,20 +175,15 @@ export default function Showroom3D({ car }: Showroom3DProps) {
       window.removeEventListener("click", handleUserInteractionStart);
       window.removeEventListener("pointerdown", handleUserInteractionStart);
 
-      try {
-        if (mainOscRef.current) mainOscRef.current.stop();
-        if (subOscRef.current) subOscRef.current.stop();
-        if (subHumRef.current) subHumRef.current.stop();
-        if (modOscRef.current) modOscRef.current.stop();
-        if (audioContextRef.current) {
-          audioContextRef.current.close();
-        }
-      } catch (err) {}
+      const ctx = audioContextRef.current;
       audioContextRef.current = null;
-      mainOscRef.current = null;
-      subOscRef.current = null;
-      subHumRef.current = null;
-      modOscRef.current = null;
+      if (mainOscRef.current) { try { mainOscRef.current.stop(); } catch {} mainOscRef.current = null; }
+      if (subOscRef.current) { try { subOscRef.current.stop(); } catch {} subOscRef.current = null; }
+      if (subHumRef.current) { try { subHumRef.current.stop(); } catch {} subHumRef.current = null; }
+      if (modOscRef.current) { try { modOscRef.current.stop(); } catch {} modOscRef.current = null; }
+      if (ctx && ctx.state !== "closed") {
+        try { ctx.close().catch(() => {}); } catch {}
+      }
       setAudioFeedbackOn(false);
     };
   }, [car, isEngineSoundActive]);

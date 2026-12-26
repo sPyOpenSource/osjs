@@ -7,6 +7,7 @@ export interface TrackSegmentLike {
 
 export interface BuiltTrack {
   group: THREE.Group;
+  updateLapSeam: (playerWrappedZ: number) => void;
   dispose: () => void;
 }
 
@@ -1103,10 +1104,13 @@ export function buildRealisticTrack(
   );
   const sfLine = new THREE.Mesh(sfGeom, sfMat);
   sfLine.rotation.x = -Math.PI / 2;
-  sfLine.position.copy(p0);
-  sfLine.position.y += 2.2;
   sfLine.receiveShadow = true;
-  sfGroup.add(sfLine);
+  const sfLineHolder = new THREE.Group();
+  sfLineHolder.position.copy(p0);
+  sfLineHolder.position.y += 2.2;
+  sfLineHolder.lookAt(sfLineHolder.position.clone().add(d0));
+  sfLineHolder.add(sfLine);
+  sfGroup.add(sfLineHolder);
 
   // White U-shaped painted starting grid boxes for player + 5 AI cars
   const gridLineMat = trackMat(
@@ -1120,21 +1124,27 @@ export function buildRealisticTrack(
   const boxLongGeom = trackGeom(new THREE.PlaneGeometry(18, 260));
   const boxFrontGeom = trackGeom(new THREE.PlaneGeometry(280, 22));
   const gridSlots = [
-    { z: 0, lane: -0.85 },
-    { z: 0, lane: -0.51 },
-    { z: 0, lane: -0.17 },
-    { z: 0, lane: 0.17 },
-    { z: 0, lane: 0.51 },
-    { z: 0, lane: 0.85 },
+    { z: 0, lane: 0.36 },     // P6 (Player) - Row 3 Right
+    { z: 360, lane: -0.36 },  // P5 - Row 3 Left
+    { z: 720, lane: 0.36 },   // P4 - Row 2 Right
+    { z: 1080, lane: -0.36 }, // P3 - Row 2 Left
+    { z: 1440, lane: 0.36 },  // P2 - Row 1 Right
+    { z: 1800, lane: -0.36 }, // P1 (Pole) - Row 1 Left
   ];
   for (const slot of gridSlots) {
-    const idx = Math.floor(slot.z / segmentLength) % len;
-    const pSlot = getPoint(idx);
+    const segF = slot.z / segmentLength;
+    const idx = Math.floor(segF) % len;
+    const frac = segF - Math.floor(segF);
+    const pA = getPoint(idx);
+    const pB = getPoint(idx + 1);
+    const pSlot = new THREE.Vector3().lerpVectors(pA, pB, frac);
     const rSlot = boundaryVectors[idx].right;
+    const dSlot = boundaryVectors[idx].dir;
     const base = pSlot.clone().addScaledVector(rSlot, slot.lane * roadWidth * 1.05);
     const box = new THREE.Group();
     box.position.copy(base);
     box.position.y += 2.1;
+    box.lookAt(base.clone().add(dSlot).setY(base.y + 2.1));
 
     const front = new THREE.Mesh(boxFrontGeom, gridLineMat);
     front.rotation.x = -Math.PI / 2;
@@ -1252,8 +1262,9 @@ export function buildRealisticTrack(
     return gantry;
   };
 
-  // Primary Start/Finish Gantry just ahead of player spawn so it frames frame 0 dramatically
-  group.add(buildGantry(4, true, gantryBannerTex));
+  // Primary Start/Finish Gantry positioned directly ahead of P1 pole position (z = 2200)
+  // so the full staggered 2x2 F1 starting formation sits framed right behind the lights!
+  group.add(buildGantry(11, true, gantryBannerTex));
   // Secondary overhead bridge further down the opening straight for cinematic speed parallax
   group.add(buildGantry(36, false, sponsorTextures[0]));
 
@@ -1513,8 +1524,8 @@ export function buildRealisticTrack(
   const maxBroad = broadleafInst.count;
 
   for (let i = 0; i < len && pineIdx < maxTrees; i += 2) {
-    // Keep start/finish grandstand & pit garage corridor uncluttered
-    const inGrandstandZone = i >= 2 && i <= 62;
+    // Keep start/finish approach, grandstand & pit garage corridor uncluttered across the lap seam
+    const inGrandstandZone = i >= len - 12 || i <= 62;
 
     const p = getPoint(i);
     const r = boundaryVectors[i % len].right;
@@ -1631,10 +1642,36 @@ export function buildRealisticTrack(
 
   scene.add(group);
 
+  // Seamless lap-wrap clones (share all GPU geometries, materials, and textures)
+  // so the next lap stretches continuously beyond the finish line and the final straight
+  // continues behind the start line with zero visual cliff or pop.
+  const totalTrackLengthZ = len * segmentLength;
+  const seamWindow = 50000; // slightly wider than camera.far (45000)
+
+  const headClone = group.clone(true);
+  headClone.position.z = totalTrackLengthZ;
+  headClone.visible = false;
+  headClone.updateMatrixWorld(true);
+  scene.add(headClone);
+
+  const tailClone = group.clone(true);
+  tailClone.position.z = -totalTrackLengthZ;
+  tailClone.visible = true;
+  tailClone.updateMatrixWorld(true);
+  scene.add(tailClone);
+
+  const updateLapSeam = (playerWrappedZ: number) => {
+    headClone.visible = playerWrappedZ >= totalTrackLengthZ - seamWindow;
+    tailClone.visible = playerWrappedZ <= seamWindow;
+  };
+
   return {
     group,
+    updateLapSeam,
     dispose: () => {
       scene.remove(group);
+      scene.remove(headClone);
+      scene.remove(tailClone);
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
       textures.forEach((t) => t.dispose());

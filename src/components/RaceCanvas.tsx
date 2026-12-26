@@ -6,6 +6,7 @@ import { INITIAL_CARS } from "../data";
 import { buildCarModel, BuiltCarModel } from "../utils/carModelBuilder";
 import { buildRealisticTrack } from "../utils/trackBuilder";
 import { samplePlayerRoad, stepPlayerSteering } from "../utils/playerSteering";
+import { TeamRadioPlayer } from "../utils/teamRadio";
 import {
   CollisionFXManager,
   CarImpactSpring,
@@ -13,7 +14,7 @@ import {
   triggerImpactImpulse,
   stepImpactSpring,
 } from "../utils/collisionEffects";
-import { Play, Pause, RotateCcw, Volume2, VolumeX, Eye, Radio, Award, Compass, Sparkles, Rocket, Zap } from "lucide-react";
+import { Play, Pause, RotateCcw, Volume2, VolumeX, Eye, Award, Compass, Sparkles, Rocket, Zap } from "lucide-react";
 
 interface RaceCanvasProps {
   currentCar: Car;
@@ -177,7 +178,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
   const [isCountdown, setIsCountdown] = useState<boolean>(true);
   const isCountdownRef = useRef<boolean>(true);
-  const [countdownText, setCountdownText] = useState<string>("3");
+  const [countdownText, setCountdownText] = useState<string>("FORMATION READY");
   const [countdownLights, setCountdownLights] = useState<number>(1);
   const [cameraView, setCameraView] = useState<"chase" | "cockpit" | "hood">("chase");
   const [isMuted, setIsMuted] = useState<boolean>(false);
@@ -226,15 +227,11 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
   const tireScreechNodeRef = useRef<OscillatorNode | null>(null);
   const tireScreechGainNodeRef = useRef<GainNode | null>(null);
 
-  // Engineer Radio
-  const [radioActive, setRadioActive] = useState<boolean>(false);
-  const [engineerCommentary, setEngineerCommentary] = useState<string>(
-    `Race Engineer: "Radio check. Clear down the pit wall. Your Porsche ${currentCar.name} looks primed. Good luck out there!"`
-  );
-  const [engineerAdvice, setEngineerAdvice] = useState<string>("Focus on clean exits out of Sector 1.");
+  // Real voice team radio player (no on-screen text box)
+  const teamRadioRef = useRef<TeamRadioPlayer | null>(null);
+  const isMutedRef = useRef<boolean>(false);
 
-  // Car clash collision feedback and screen shake HUD hooks
-  const [activeClashInfo, setActiveClashInfo] = useState<{ opponentName: string; severity: number; time: number } | null>(null);
+  // Screen shake HUD feedback ref/state
   const [screenShakeAmount, setScreenShakeAmount] = useState<number>(0);
 
   // Keyboard references for instant access in loop
@@ -275,6 +272,8 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
   const threeSceneRef = useRef<THREE.Scene | null>(null);
   const threeCameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const threePointsRef = useRef<THREE.Vector3[] | null>(null);
+  const builtTrackRef = useRef<{ updateLapSeam: (playerWrappedZ: number) => void } | null>(null);
+  const prevWrappedLapRef = useRef<number>(0);
   const threePlayerCarRef = useRef<THREE.Group | null>(null);
   const threeAICarsRef = useRef<THREE.Group[]>([]);
   const threeBrakeRefs = useRef<THREE.Mesh[]>([]);
@@ -300,8 +299,6 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
   const cameraJoltRef = useRef<number>(0);
   const cameraFovPunchRef = useRef<number>(0);
   const cameraLookTargetRef = useRef<THREE.Vector3 | null>(null);
-  const impactFlashOpacityRef = useRef<number>(0);
-  const impactFlashElRef = useRef<HTMLDivElement | null>(null);
   const lastBarrierScrapeRef = useRef<number>(0);
   const lastClashTimeRef = useRef<number>(0);
 
@@ -607,6 +604,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       roadWidth,
       segmentLength
     );
+    builtTrackRef.current = builtTrack;
     
     // Player Car High-Fidelity Sculpted 3D Model (scaled from real-world meters to track coordinates)
     const CAR_SCALE = 90;
@@ -672,16 +670,19 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     camera.position.copy(initCamPos);
     camera.lookAt(p0.x, p0.y + 45, p0.z);
 
-    // Immediately place AI cars on starting grid slots ahead
+    // Immediately place AI cars on starting grid slots ahead (interpolated to match painted grid boxes)
     aiDriversRef.current.forEach((ai, idx) => {
       const aiCGroup = aiGroups[idx];
       if (aiCGroup) {
-        const aiIdx = Math.floor(ai.position / segmentLength) % segments.length;
+        const segF = ai.position / segmentLength;
+        const aiIdx = Math.floor(segF) % segments.length;
+        const frac = segF - Math.floor(segF);
         const aiCur = points[aiIdx];
-        const aiNxt = points[(aiIdx + 1) % segments.length] || aiCur;
+        const aiNxt = getTrackPoint(aiIdx + 1);
+        const aiSlotPos = new THREE.Vector3().lerpVectors(aiCur, aiNxt, frac);
         const aiFwd = new THREE.Vector3().subVectors(aiNxt, aiCur).normalize();
         const aiRgt = new THREE.Vector3().crossVectors(aiFwd, new THREE.Vector3(0, 1, 0)).normalize();
-        const aiPos = aiCur.clone().addScaledVector(aiRgt, ai.lane * roadWidth * 1.05);
+        const aiPos = aiSlotPos.addScaledVector(aiRgt, ai.lane * roadWidth * 1.05);
         aiCGroup.position.copy(aiPos);
         aiCGroup.lookAt(new THREE.Vector3().addVectors(aiPos, aiFwd));
       }
@@ -698,6 +699,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       window.removeEventListener("resize", handleResize);
       fxManager.dispose();
       collisionFXRef.current = null;
+      builtTrackRef.current = null;
       builtTrack.dispose();
       builtCarDisposers.forEach((c) => c.dispose());
       envRT.dispose();
@@ -730,13 +732,13 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     const segments = createTrackSegments(currentTrack, segmentLength);
     segmentsRef.current = segments;
 
-    // All 6 racers line up side-by-side at the start line (z = 0) so everyone launches simultaneously
+    // Iconic staggered 2x2 F1 starting grid formation (P1 pole front-left down to P6 player back-right)
     const racers = [
-      { name: "M. Verstappen", skill: 1.15, carId: "aston_valkyrie", carName: "AMR Valkyrie", color: "#1e3a8a", lane: -0.85 },
-      { name: "L. Hamilton", skill: 1.10, carId: "mclaren_p1", carName: "P1 GTR", color: "#f97316", lane: -0.51 },
-      { name: "C. Leclerc", skill: 1.05, carId: "ferrari_laferrari", carName: "LaFerrari", color: "#ef4444", lane: -0.17 },
-      { name: "S. Vettel", skill: 0.98, carId: "porsche_911", carName: "911 GT3 RS", color: "#22c55e", lane: 0.51 },
-      { name: "L. Norris", skill: 0.95, carId: "porsche_911", carName: "911 GT3 RS", color: "#eab308", lane: 0.85 }
+      { name: "M. Verstappen", skill: 1.15, carId: "aston_valkyrie", carName: "AMR Valkyrie", color: "#1e3a8a", startZ: 1800, lane: -0.36 }, // P1
+      { name: "L. Hamilton", skill: 1.10, carId: "mclaren_p1", carName: "P1 GTR", color: "#f97316", startZ: 1440, lane: 0.36 },          // P2
+      { name: "C. Leclerc", skill: 1.05, carId: "ferrari_laferrari", carName: "LaFerrari", color: "#ef4444", startZ: 1080, lane: -0.36 }, // P3
+      { name: "S. Vettel", skill: 0.98, carId: "porsche_911", carName: "911 GT3 RS", color: "#22c55e", startZ: 720, lane: 0.36 },         // P4
+      { name: "L. Norris", skill: 0.95, carId: "porsche_911", carName: "911 GT3 RS", color: "#eab308", startZ: 360, lane: -0.36 }         // P5
     ];
 
     aiDriversRef.current = racers.map(r => ({
@@ -745,15 +747,17 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       carId: r.carId,
       carName: r.carName,
       color: r.color,
-      position: 0,
+      position: r.startZ,
       lane: r.lane,
       speed: 0,
       lap: 1,
       finished: false
     }));
 
-    trackPositionRef.current = 0;
-    playerXRef.current = 0.17;
+    trackPositionRef.current = 0; // P6 (Row 3 Right)
+    prevWrappedLapRef.current = 0;
+    cameraLookTargetRef.current = null;
+    playerXRef.current = 0.36;
     worldHeadingRef.current = 0;
     carYawAngleRef.current = 0;
     steerInputRef.current = 0;
@@ -769,13 +773,32 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     currentSectorStartTimeRef.current = Date.now();
   }, [currentTrack, currentCar]);
 
+  // Initialize & dispose F1 team radio voice player
+  useEffect(() => {
+    const player = new TeamRadioPlayer();
+    teamRadioRef.current = player;
+    const unlockRadio = () => player.unlock();
+    window.addEventListener("pointerdown", unlockRadio, { once: true });
+    window.addEventListener("keydown", unlockRadio, { once: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlockRadio);
+      window.removeEventListener("keydown", unlockRadio);
+      player.dispose();
+      teamRadioRef.current = null;
+    };
+  }, []);
+
   // Audio Synthesizer Controls
   const toggleMute = () => {
-    setIsMuted(!isMuted);
-    if (!isMuted) {
+    const nextMuted = !isMuted;
+    isMutedRef.current = nextMuted;
+    setIsMuted(nextMuted);
+    if (nextMuted) {
+      teamRadioRef.current?.stop();
       if (engineGainNodeRef.current) engineGainNodeRef.current.gain.value = 0;
       if (tireScreechGainNodeRef.current) tireScreechGainNodeRef.current.gain.value = 0;
     } else {
+      teamRadioRef.current?.unlock();
       if (engineGainNodeRef.current) engineGainNodeRef.current.gain.value = 0.15;
     }
   };
@@ -842,6 +865,9 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
   // Launch HTML5 Web Audio Synthesizer
   const initSynth = () => {
     try {
+      if (audioContextRef.current && audioContextRef.current.state !== "closed") {
+        cleanupSynth();
+      }
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       if (!AudioCtx) return;
       
@@ -908,20 +934,41 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     }
   };
 
-  // Close Synth when exited
+  // Close Synth safely without unhandled 'Context is closed' rejections
   const cleanupSynth = () => {
-    try {
-      if (engineOscillatorRef.current) engineOscillatorRef.current.stop();
-      if (screamerOscillatorRef.current) screamerOscillatorRef.current.stop();
-      if (tireScreechNodeRef.current) tireScreechNodeRef.current.stop();
-      if (audioContextRef.current) audioContextRef.current.close();
-    } catch (e) {}
+    const engineOsc = engineOscillatorRef.current;
+    const screamerOsc = screamerOscillatorRef.current;
+    const screechOsc = tireScreechNodeRef.current;
+    const ctx = audioContextRef.current;
+
+    engineOscillatorRef.current = null;
+    screamerOscillatorRef.current = null;
+    tireScreechNodeRef.current = null;
+    engineGainNodeRef.current = null;
+    screamerGainNodeRef.current = null;
+    tireScreechGainNodeRef.current = null;
+    audioContextRef.current = null;
+
+    if (engineOsc) {
+      try { engineOsc.stop(); } catch {}
+    }
+    if (screamerOsc) {
+      try { screamerOsc.stop(); } catch {}
+    }
+    if (screechOsc) {
+      try { screechOsc.stop(); } catch {}
+    }
+    if (ctx && ctx.state !== "closed") {
+      try {
+        ctx.close().catch(() => {});
+      } catch {}
+    }
   };
 
   // Synthesize harsh grinding impact collision crash sound purely from Web Audio context
   const playClashSynthAudio = () => {
-    if (!audioContextRef.current || isMuted) return;
     const ctx = audioContextRef.current;
+    if (!ctx || ctx.state === "closed" || isMuted) return;
     try {
       const crashOsc = ctx.createOscillator();
       crashOsc.type = "sawtooth";
@@ -988,18 +1035,16 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     fx.spawnCollision(frame.pos, lateralNormal, frame.forwardDir, severity, currentCar.color, opponentColor);
   };
 
-  // Call Team Crew Chief server endpoint to generate personalized live commentary
+  // Call Team Crew Chief server endpoint and play real voice over F1 team radio
   const requestCrewChiefRadio = async (eventType: string) => {
-    // Avoid double-firing frequently (min 15 seconds cool down unless crash or victory)
+    if (isMutedRef.current) return;
     const now = Date.now();
-    const coolDown = eventType === "won race" || eventType === "crashed" ? 5000 : 15000;
+    const isPriority = eventType === "won race" || eventType === "crashed";
+    const coolDown = isPriority ? 5000 : 15000;
     if (now - lastRadioTriggerTimeRef.current < coolDown) return;
     lastRadioTriggerTimeRef.current = now;
 
-    setRadioActive(true);
-
     try {
-      // Collect parameters of current simulation telemetry
       const payload = {
         trackName: currentTrack.name,
         carName: currentCar.brand + " " + currentCar.name,
@@ -1009,7 +1054,8 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         trackPosition: `${racePosition} / 6`,
         eventType,
         lapTimes: lapTimesRef.current,
-        upgrades: currentCar.upgrades
+        upgrades: currentCar.upgrades,
+        tts: true
       };
 
       const res = await fetch("/api/race-engineer", {
@@ -1018,19 +1064,22 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         body: JSON.stringify(payload)
       });
       const data = await res.json();
-      
-      setEngineerCommentary(data.feedback);
-      setEngineerAdvice(data.advice);
-      
-      // Keep static active light flashing for 5 seconds to simulate radio comms
-      setTimeout(() => setRadioActive(false), 5500);
-    } catch (e) {
-      console.error(e);
-      setRadioActive(false);
+      const spokenText = String(data.spokenText || data.feedback || "").trim();
+      if (!spokenText || isMutedRef.current) return;
+
+      await teamRadioRef.current?.playMessage({
+        spokenText,
+        audioBase64: data.audioBase64,
+        audioMimeType: data.audioMimeType,
+        muted: isMutedRef.current,
+        priority: isPriority
+      });
+    } catch {
+      // Silently ignore transient radio failures without cluttering HUD
     }
   };
 
-  // Synchronized 3-2-1-GO F1 starting lights countdown — all 6 racers launch together at lights out
+  // Authentic Formula 1 sequential 5-red-lights-out start — all 6 cars hold their staggered grid boxes until lights out
   useEffect(() => {
     if (!isPlaying) return;
 
@@ -1038,64 +1087,72 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
 
     const playStartBeep = (isGo: boolean) => {
       const ctx = audioContextRef.current;
-      if (!ctx || isMuted) return;
+      if (!ctx || ctx.state === "closed" || isMuted) return;
       try {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         osc.type = isGo ? "triangle" : "sine";
         osc.frequency.setValueAtTime(isGo ? 880 : 440, ctx.currentTime);
         gain.gain.setValueAtTime(0.16, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + (isGo ? 0.42 : 0.22));
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + (isGo ? 0.45 : 0.18));
         osc.connect(gain);
         gain.connect(ctx.destination);
         osc.start();
-        osc.stop(ctx.currentTime + (isGo ? 0.44 : 0.24));
+        osc.stop(ctx.currentTime + (isGo ? 0.47 : 0.2));
       } catch {}
     };
 
+    const gridPositions = [1800, 1440, 1080, 720, 360];
+    const gridLanes = [-0.36, 0.36, -0.36, 0.36, -0.36];
+
     isCountdownRef.current = true;
     setIsCountdown(true);
-    setCountdownText("3");
+    setCountdownText("P6 • F1 GRID");
     setCountdownLights(1);
     speedRef.current = 0;
-    aiDriversRef.current.forEach((ai) => {
+    trackPositionRef.current = 0;
+    prevWrappedLapRef.current = 0;
+    playerXRef.current = 0.36;
+    worldHeadingRef.current = 0;
+    aiDriversRef.current.forEach((ai, idx) => {
       ai.speed = 0;
-      ai.position = 0;
+      ai.position = gridPositions[idx] ?? 0;
+      ai.lane = gridLanes[idx] ?? 0;
     });
     playStartBeep(false);
 
-    const t1 = setTimeout(() => {
-      setCountdownText("2");
-      setCountdownLights(3);
-      playStartBeep(false);
-    }, 900);
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    for (let light = 2; light <= 5; light++) {
+      timers.push(
+        setTimeout(() => {
+          setCountdownLights(light);
+          setCountdownText(light === 5 ? "HOLD..." : "P6 • F1 GRID");
+          playStartBeep(false);
+        }, (light - 1) * 650)
+      );
+    }
 
-    const t2 = setTimeout(() => {
-      setCountdownText("1");
-      setCountdownLights(5);
-      playStartBeep(false);
-    }, 1800);
+    timers.push(
+      setTimeout(() => {
+        isCountdownRef.current = false;
+        setIsCountdown(false);
+        setCountdownLights(0);
+        setCountdownText("LIGHTS OUT!");
+        currentLapStartTimeRef.current = Date.now();
+        currentSectorStartTimeRef.current = Date.now();
+        playStartBeep(true);
+        requestCrewChiefRadio("setup advice");
+      }, 3450)
+    );
 
-    const tGo = setTimeout(() => {
-      isCountdownRef.current = false;
-      setIsCountdown(false);
-      setCountdownLights(0);
-      setCountdownText("GO!");
-      currentLapStartTimeRef.current = Date.now();
-      currentSectorStartTimeRef.current = Date.now();
-      playStartBeep(true);
-      requestCrewChiefRadio("setup advice");
-    }, 2700);
-
-    const tClear = setTimeout(() => {
-      setCountdownText("");
-    }, 3900);
+    timers.push(
+      setTimeout(() => {
+        setCountdownText("");
+      }, 4600)
+    );
 
     return () => {
-      clearTimeout(t1);
-      clearTimeout(t2);
-      clearTimeout(tGo);
-      clearTimeout(tClear);
+      timers.forEach(clearTimeout);
       cleanupSynth();
     };
   }, [isPlaying, currentTrack, currentCar]);
@@ -1123,6 +1180,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         },
         setDrivingState(position: number, speed: number, heading: number) {
           trackPositionRef.current = position;
+          prevWrappedLapRef.current = Math.floor(position / totalTrackLengthZ);
           speedRef.current = speed;
           worldHeadingRef.current = heading;
           playerXRef.current = 0;
@@ -1331,32 +1389,33 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       rmpRef.current = Math.round(rpm);
 
       // Synthesize Live Oscillators
-      if (audioContextRef.current && engineOscillatorRef.current && !isMuted) {
+      const audioCtx = audioContextRef.current;
+      if (audioCtx && audioCtx.state !== "closed" && engineOscillatorRef.current && !isMuted) {
         // Core hum frequency strictly mapped to RPM (realistic muscular whine)
         const baseFrequency = (rpm / 9000) * 190 + 35;
-        engineOscillatorRef.current.frequency.setValueAtTime(baseFrequency, audioContextRef.current.currentTime);
+        engineOscillatorRef.current.frequency.setValueAtTime(baseFrequency, audioCtx.currentTime);
         
         // Secondary high-pitched screaming harmonic that multiplies with peak RPM intensity
         const screamerFrequency = baseFrequency * 2.85;
         if (screamerOscillatorRef.current) {
-          screamerOscillatorRef.current.frequency.setValueAtTime(screamerFrequency, audioContextRef.current.currentTime);
+          screamerOscillatorRef.current.frequency.setValueAtTime(screamerFrequency, audioCtx.currentTime);
         }
 
         // Boost volumes subtly under acceleration and screaming redline thresholds
         if (engineGainNodeRef.current) {
-          engineGainNodeRef.current.gain.setValueAtTime(throttle ? 0.14 : 0.07, audioContextRef.current.currentTime);
+          engineGainNodeRef.current.gain.setValueAtTime(throttle ? 0.14 : 0.07, audioCtx.currentTime);
         }
         if (screamerGainNodeRef.current) {
           // Volumetric projection of high-pitched exhaust notes peaks at redline!
           const screamerVol = (throttle ? 0.11 : 0.03) * (rpm / 9000);
-          screamerGainNodeRef.current.gain.setValueAtTime(screamerVol, audioContextRef.current.currentTime);
+          screamerGainNodeRef.current.gain.setValueAtTime(screamerVol, audioCtx.currentTime);
         }
       }
 
       // Corner screech simulator when tires slide sliding
       const isScreeching = (steeringLeft || steeringRight) && newSpeed > 100 && (Math.abs(playerXRef.current) > 0.85 || Math.random() < 0.2);
-      if (tireScreechGainNodeRef.current && !isMuted) {
-        tireScreechGainNodeRef.current.gain.setValueAtTime(isScreeching ? 0.06 : 0, audioContextRef.current.currentTime);
+      if (audioCtx && audioCtx.state !== "closed" && tireScreechGainNodeRef.current && !isMuted) {
+        tireScreechGainNodeRef.current.gain.setValueAtTime(isScreeching ? 0.06 : 0, audioCtx.currentTime);
       }
 
       // Track boundaries (Wall Scrapes) - sparks, dust & suspension recoil along guardrail!
@@ -1413,7 +1472,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       }
 
       // Split intermediate racetrack sectors
-      const relativeProgress = progressRatio % 1.0;
+      const relativeProgress = ((progressRatio % 1.0) + 1.0) % 1.0;
       let sector: 1 | 2 | 3 = 1;
       if (relativeProgress > 0.66) sector = 3;
       else if (relativeProgress > 0.33) sector = 2;
@@ -1434,7 +1493,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         if (ai.finished) return;
 
         const aiSegIdx = segmentsRef.current && segmentsRef.current.length > 0
-          ? Math.floor(ai.position / segmentLength) % segmentsRef.current.length
+          ? ((Math.floor(ai.position / segmentLength) % segmentsRef.current.length) + segmentsRef.current.length) % segmentsRef.current.length
           : -1;
         const aiSegment = aiSegIdx >= 0 ? segmentsRef.current[aiSegIdx] : null;
 
@@ -1458,12 +1517,11 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
           ai.lane += (targetAiLane - ai.lane) * Math.min(1, 2.2 * dt);
         }
 
-        // Loop laps or check if AI finished
-        if (ai.position > totalTrackLengthZ && !ai.finished) {
-          ai.lap += 1;
-          if (ai.lap > totalLaps) {
-            ai.finished = true;
-          }
+        // Track actual AI lap index cleanly across the finish line
+        const aiLap = Math.floor(ai.position / totalTrackLengthZ) + 1;
+        ai.lap = Math.min(totalLaps, aiLap);
+        if (aiLap > totalLaps && !ai.finished) {
+          ai.finished = true;
         }
       });
 
@@ -1519,17 +1577,9 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
                 triggerImpactImpulse(aiSpring, -pushSign, impactStrength * 1.15, -frontBack);
               }
               
-              // Smooth 3D camera jolt, FOV punch & brief crimson edge flash
+              // Smooth 3D camera jolt & FOV punch
               cameraJoltRef.current = Math.min(28, 13 * impactStrength);
               cameraFovPunchRef.current = Math.min(9, 4.5 * impactStrength);
-              impactFlashOpacityRef.current = Math.min(0.42, 0.24 * impactStrength);
-              
-              // HUD notification & subtle shake trigger
-              setActiveClashInfo({
-                opponentName: ai.name,
-                severity: Math.round(collisionPenalty),
-                time: now
-              });
               setScreenShakeAmount(Math.min(18, Math.round(10 * impactStrength)));
               
               // Trigger pit wall audio telemetry criticism
@@ -1541,11 +1591,6 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
 
       // Decay screen shake intensity slowly over frames
       setScreenShakeAmount((prev) => Math.max(0, prev - dt * 24));
-
-      // Fade out clash feedback info after 1.2s has elapsed
-      if (activeClashInfo && Date.now() - activeClashInfo.time > 1200) {
-        setActiveClashInfo(null);
-      }
 
       // Recalculate race ladder leaderboard sequence
       const playerProgress = trackPositionRef.current;
@@ -1585,6 +1630,26 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         if (points && playerCar && segments && segments.length > 0) {
           // 4a. Update Player Car 3D position
         const lenSeg = segments.length;
+        const curWrappedLap = Math.floor(trackPositionRef.current / totalTrackLengthZ);
+        const lapShift = curWrappedLap - prevWrappedLapRef.current;
+        if (lapShift !== 0) {
+          prevWrappedLapRef.current = curWrappedLap;
+          const shiftZ = lapShift * totalTrackLengthZ;
+          // Shift camera, look target, sun, and active spark meshes together so crossing start/finish is 100% invisible
+          camera.position.z -= shiftZ;
+          if (cameraLookTargetRef.current) {
+            cameraLookTargetRef.current.z -= shiftZ;
+          }
+          if (threeSunLightRef.current) {
+            threeSunLightRef.current.position.z -= shiftZ;
+          }
+          threeSparkGroupsRef.current.forEach((spark) => {
+            spark.pointsMesh.position.z -= shiftZ;
+          });
+        }
+        const playerWrappedZ = ((trackPositionRef.current % totalTrackLengthZ) + totalTrackLengthZ) % totalTrackLengthZ;
+        builtTrackRef.current?.updateLapSeam(playerWrappedZ);
+
         const pIdx = ((Math.floor(trackPositionRef.current / segmentLength) % lenSeg) + lenSeg) % lenSeg;
         const pRatio = ((trackPositionRef.current % segmentLength) + segmentLength) % segmentLength / segmentLength;
         const getWrappedPt = (idx: number) => {
@@ -1708,19 +1773,22 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
             });
           }
           
-          // 4b. Update 4 AI opponent car positions & wheels spin
+          // 4b. Update AI opponent car positions seamlessly across the start/finish lap seam
           aiDriversRef.current.forEach((ai, idx) => {
             const aiCGroup = threeAICarsRef.current[idx];
             if (aiCGroup) {
-              const aiIdx = Math.floor(ai.position / segmentLength) % segments.length;
-              const aiRatio = (ai.position % segmentLength) / segmentLength;
-              const aiCurrent = points[aiIdx];
-              let aiNext = points[(aiIdx + 1) % segments.length];
+              // Shortest modular distance relative to player so cars crossing ahead remain ahead on the head/tail track clone
+              const rawDiff = ai.position - trackPositionRef.current;
+              const shiftedDiff = rawDiff + totalTrackLengthZ * 0.5;
+              const wrappedDiff = (((shiftedDiff % totalTrackLengthZ) + totalTrackLengthZ) % totalTrackLengthZ) - totalTrackLengthZ * 0.5;
+              const renderAiPos = playerWrappedZ + wrappedDiff;
+              const aiSegFloat = renderAiPos / segmentLength;
+              const aiIdxRaw = Math.floor(aiSegFloat);
+              const aiRatio = aiSegFloat - aiIdxRaw;
+              const aiIdx = ((aiIdxRaw % lenSeg) + lenSeg) % lenSeg;
+              const aiCurrent = getWrappedPt(aiIdxRaw);
+              const aiNext = getWrappedPt(aiIdxRaw + 1);
               if (aiCurrent && aiNext) {
-                if (aiIdx === segments.length - 1) {
-                  aiNext = aiNext.clone();
-                  aiNext.z += segments.length * segmentLength;
-                }
                 const aiForward = new THREE.Vector3().subVectors(aiNext, aiCurrent).normalize();
                 const aiRight = new THREE.Vector3().crossVectors(aiForward, new THREE.Vector3(0, 1, 0)).normalize();
                 
@@ -1814,16 +1882,6 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
             camera.updateProjectionMatrix();
           }
           cameraFovPunchRef.current = Math.max(0, cameraFovPunchRef.current - dt * 18);
-
-          // Update crimson edge impact vignette flash directly via DOM ref (no React re-render)
-          if (impactFlashElRef.current) {
-            if (impactFlashOpacityRef.current > 0.01) {
-              impactFlashElRef.current.style.opacity = impactFlashOpacityRef.current.toFixed(3);
-              impactFlashOpacityRef.current = Math.max(0, impactFlashOpacityRef.current - dt * 1.65);
-            } else {
-              impactFlashElRef.current.style.opacity = "0";
-            }
-          }
 
           // Align 3D sky group cleanly with moving camera coordinate for infinite parallax sky mapping!
           const skyGroup = threeSkyGroupRef.current;
@@ -2093,28 +2151,6 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
               }}
             />
 
-            {/* Crimson impact vignette flash (animated via ref inside RAF loop) */}
-            <div
-              ref={impactFlashElRef}
-              className="pointer-events-none absolute inset-0 z-10 opacity-0"
-              style={{
-                background: "radial-gradient(circle, rgba(239,68,68,0) 48%, rgba(220,38,38,0.82) 100%)",
-              }}
-            />
-
-            {/* Dynamic Clash Warning Tag */}
-            {activeClashInfo && (
-              <div id="clash-hud-banner" className="absolute top-[28%] left-1/2 transform -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-1.5 animate-bounce">
-                <div className="px-5 py-2 rounded-lg bg-red-600/90 border border-red-500 text-white font-black text-sm tracking-widest uppercase shadow-lg shadow-red-950/40 flex items-center gap-2">
-                  <span className="animate-ping w-2 h-2 rounded-full bg-yellow-300" />
-                  ⚠️ CONTACT ! CLASHED WITH {activeClashInfo.opponentName}
-                </div>
-                <span className="text-[10px] font-mono font-bold tracking-wider text-yellow-400 bg-black/80 px-2 py-0.5 rounded">
-                  IMPEDING COLLISION PENALTY: -{activeClashInfo.severity} KM/H
-                </span>
-              </div>
-            )}
-
             {/* Dynamic Off-Track / Flight Airspace Freedom Banner */}
             {isPlaying && isOffTrack && (
               <div id="offroad-hud-banner" className="absolute top-[22%] left-1/2 transform -translate-x-1/2 z-20 flex items-center gap-2.5 px-4 py-2 rounded-xl bg-slate-950/85 border border-emerald-500/50 text-emerald-300 shadow-2xl backdrop-blur-md font-mono text-xs">
@@ -2135,56 +2171,35 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
               </div>
             )}
 
-            {/* Synchronized F1 5-Light Starting Countdown HUD (keeps all 6 cars clearly visible on the grid) */}
-            {isPlaying && (isCountdown || countdownText === "GO!") && (
-              <div className="pointer-events-none absolute top-[22%] left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-3">
-                <div className="flex items-center gap-3 px-6 py-3.5 rounded-xl bg-slate-950/90 border border-slate-700/80 shadow-2xl backdrop-blur-md">
+            {/* Authentic Formula 1 5-Red-Lights-Out Starting Gantry HUD */}
+            {isPlaying && (isCountdown || countdownText === "LIGHTS OUT!") && (
+              <div className="pointer-events-none absolute top-[20%] left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2.5">
+                <div className="flex items-center gap-3 px-6 py-3 rounded-xl bg-slate-950/92 border border-slate-700/80 shadow-2xl backdrop-blur-md">
                   {[1, 2, 3, 4, 5].map((n) => {
                     const isLit = countdownLights >= n;
-                    const isGo = countdownText === "GO!";
+                    const isGo = countdownText === "LIGHTS OUT!";
                     return (
-                      <div
-                        key={n}
-                        className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full border-2 transition-all duration-150 ${
-                          isGo
-                            ? "bg-emerald-400 border-emerald-200 shadow-[0_0_18px_rgba(52,211,153,0.95)]"
-                            : isLit
-                              ? "bg-red-500 border-red-300 shadow-[0_0_18px_rgba(239,68,68,0.95)]"
-                              : "bg-slate-900 border-slate-700"
-                        }`}
-                      />
+                      <div key={n} className="flex flex-col gap-1.5">
+                        <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border-2 bg-slate-900 border-slate-700" />
+                        <div
+                          className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full border-2 transition-all duration-100 ${
+                            isGo
+                              ? "bg-emerald-400 border-emerald-200 shadow-[0_0_20px_rgba(52,211,153,0.95)]"
+                              : isLit
+                                ? "bg-red-500 border-red-300 shadow-[0_0_20px_rgba(239,68,68,0.95)]"
+                                : "bg-slate-900 border-slate-700"
+                          }`}
+                        />
+                      </div>
                     );
                   })}
                 </div>
                 <div
-                  className={`text-5xl sm:text-6xl font-black tracking-widest uppercase drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)] ${
-                    countdownText === "GO!" ? "text-emerald-400" : "text-white"
+                  className={`text-3xl sm:text-4xl font-black tracking-widest uppercase drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)] ${
+                    countdownText === "LIGHTS OUT!" ? "text-emerald-400" : "text-white"
                   }`}
                 >
                   {countdownText}
-                </div>
-              </div>
-            )}
-
-            {/* Crew Chief Radio Alerts Overlay */}
-            {isPlaying && (
-              <div className="absolute top-24 left-4 right-4 lg:left-1/2 lg:transform lg:-translate-x-1/2 lg:w-[calc(100%-720px)] max-w-xl bg-slate-950/35 border border-slate-800/50 backdrop-blur-md rounded-xl p-3.5 shadow-xl flex items-start gap-3 z-10">
-                <div className={`p-2 rounded-lg ${radioActive ? "bg-red-500/20 text-red-500 animate-pulse border border-red-400/30" : "bg-slate-800/50 text-slate-400"} transition`}>
-                  <Radio className="w-5 h-5" />
-                </div>
-                <div className="flex-1">
-                  <div className="flex items-center gap-2 mb-0.5">
-                    <span className="text-[10px] font-mono tracking-widest font-bold uppercase text-red-500">
-                      {radioActive ? "CREW CHIEF radio • LIVE TRANSMITTING" : "CREW CHIEF radio • PIT WALL LOG"}
-                    </span>
-                    {radioActive && <span className="w-2 h-2 rounded-full bg-red-500 animate-ping" />}
-                  </div>
-                  <p className="text-xs font-mono font-medium text-slate-200 leading-normal">
-                    {engineerCommentary}
-                  </p>
-                  <p className="text-[10px] font-mono text-slate-400 mt-1 uppercase">
-                    STRATEGY: <span className="text-slate-300">{engineerAdvice}</span>
-                  </p>
                 </div>
               </div>
             )}

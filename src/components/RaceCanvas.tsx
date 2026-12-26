@@ -175,8 +175,10 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
   
   // Game states
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
-  const [isCountdown, setIsCountdown] = useState<boolean>(false);
-  const [countdownText, setCountdownText] = useState<string>("GO GO GO!");
+  const [isCountdown, setIsCountdown] = useState<boolean>(true);
+  const isCountdownRef = useRef<boolean>(true);
+  const [countdownText, setCountdownText] = useState<string>("3");
+  const [countdownLights, setCountdownLights] = useState<number>(1);
   const [cameraView, setCameraView] = useState<"chase" | "cockpit" | "hood">("chase");
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [transmissionMode, setTransmissionMode] = useState<"Auto" | "Manual">("Auto");
@@ -728,14 +730,13 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     const segments = createTrackSegments(currentTrack, segmentLength);
     segmentsRef.current = segments;
 
-    // staggered grid AI racers: starting staggered back to front
-    // Name, skill, carName, offset lane, baseline starting position
+    // All 6 racers line up side-by-side at the start line (z = 0) so everyone launches simultaneously
     const racers = [
-      { name: "M. Verstappen", skill: 1.15, carId: "aston_valkyrie", carName: "AMR Valkyrie", color: "#1e3a8a", startZ: 2500 },
-      { name: "L. Hamilton", skill: 1.10, carId: "mclaren_p1", carName: "P1 GTR", color: "#f97316", startZ: 2000 },
-      { name: "C. Leclerc", skill: 1.05, carId: "ferrari_laferrari", carName: "LaFerrari", color: "#ef4444", startZ: 1500 },
-      { name: "S. Vettel", skill: 0.98, carId: "porsche_911", carName: "911 GT3 RS", color: "#22c55e", startZ: 1000 },
-      { name: "L. Norris", skill: 0.95, carId: "porsche_911", carName: "911 GT3 RS", color: "#eab308", startZ: 500 }
+      { name: "M. Verstappen", skill: 1.15, carId: "aston_valkyrie", carName: "AMR Valkyrie", color: "#1e3a8a", lane: -0.85 },
+      { name: "L. Hamilton", skill: 1.10, carId: "mclaren_p1", carName: "P1 GTR", color: "#f97316", lane: -0.51 },
+      { name: "C. Leclerc", skill: 1.05, carId: "ferrari_laferrari", carName: "LaFerrari", color: "#ef4444", lane: -0.17 },
+      { name: "S. Vettel", skill: 0.98, carId: "porsche_911", carName: "911 GT3 RS", color: "#22c55e", lane: 0.51 },
+      { name: "L. Norris", skill: 0.95, carId: "porsche_911", carName: "911 GT3 RS", color: "#eab308", lane: 0.85 }
     ];
 
     aiDriversRef.current = racers.map(r => ({
@@ -744,15 +745,15 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       carId: r.carId,
       carName: r.carName,
       color: r.color,
-      position: r.startZ,
-      lane: Math.random() * 1.4 - 0.7, // staggered starting lanes
+      position: 0,
+      lane: r.lane,
       speed: 0,
       lap: 1,
       finished: false
     }));
 
     trackPositionRef.current = 0;
-    playerXRef.current = 0;
+    playerXRef.current = 0.17;
     worldHeadingRef.current = 0;
     carYawAngleRef.current = 0;
     steerInputRef.current = 0;
@@ -1029,34 +1030,79 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     }
   };
 
-  // Pre-trigger countdown timers and race startup
+  // Synchronized 3-2-1-GO F1 starting lights countdown — all 6 racers launch together at lights out
   useEffect(() => {
     if (!isPlaying) return;
 
     initSynth();
 
-    // Start racing immediately with no countdown blocking
-    setIsCountdown(false);
-    setCountdownText("GO GO GO!");
-    currentLapStartTimeRef.current = Date.now();
-    currentSectorStartTimeRef.current = Date.now();
+    const playStartBeep = (isGo: boolean) => {
+      const ctx = audioContextRef.current;
+      if (!ctx || isMuted) return;
+      try {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = isGo ? "triangle" : "sine";
+        osc.frequency.setValueAtTime(isGo ? 880 : 440, ctx.currentTime);
+        gain.gain.setValueAtTime(0.16, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + (isGo ? 0.42 : 0.22));
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + (isGo ? 0.44 : 0.24));
+      } catch {}
+    };
 
-    // Warm up crew chief
-    requestCrewChiefRadio("setup advice");
+    isCountdownRef.current = true;
+    setIsCountdown(true);
+    setCountdownText("3");
+    setCountdownLights(1);
+    speedRef.current = 0;
+    aiDriversRef.current.forEach((ai) => {
+      ai.speed = 0;
+      ai.position = 0;
+    });
+    playStartBeep(false);
 
-    const timer = setTimeout(() => {
+    const t1 = setTimeout(() => {
+      setCountdownText("2");
+      setCountdownLights(3);
+      playStartBeep(false);
+    }, 900);
+
+    const t2 = setTimeout(() => {
+      setCountdownText("1");
+      setCountdownLights(5);
+      playStartBeep(false);
+    }, 1800);
+
+    const tGo = setTimeout(() => {
+      isCountdownRef.current = false;
+      setIsCountdown(false);
+      setCountdownLights(0);
+      setCountdownText("GO!");
+      currentLapStartTimeRef.current = Date.now();
+      currentSectorStartTimeRef.current = Date.now();
+      playStartBeep(true);
+      requestCrewChiefRadio("setup advice");
+    }, 2700);
+
+    const tClear = setTimeout(() => {
       setCountdownText("");
-    }, 1500);
+    }, 3900);
 
     return () => {
-      clearTimeout(timer);
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearTimeout(tGo);
+      clearTimeout(tClear);
       cleanupSynth();
     };
-  }, [isPlaying]);
+  }, [isPlaying, currentTrack, currentCar]);
 
-  // Main high-performance simulation and rendering game loop
+  // Main high-performance simulation and rendering game loop (stays live during countdown!)
   useEffect(() => {
-    if (!isPlaying || isCountdown) return;
+    if (!isPlaying) return;
 
     let animId: number;
     let lastTime = performance.now();
@@ -1146,8 +1192,10 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         setIsOffTrack(offroad);
       }
 
-      // Compute Speed updates with smooth drag down to off-track top speed limit
-      let newSpeed = speed + (accelPower - deceleration) * dt;
+      const inCountdown = isCountdownRef.current;
+
+      // Compute Speed updates with smooth drag down to off-track top speed limit (locked at 0 during countdown)
+      let newSpeed = inCountdown ? 0 : speed + (accelPower - deceleration) * dt;
       if (newSpeed < 0) newSpeed = 0;
       if (newSpeed > topSpeedCap) newSpeed = topSpeedCap;
       if (newSpeed > effectiveTopSpeed) {
@@ -1394,6 +1442,12 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         let curveFactor = aiSegment ? Math.abs(aiSegment.curve) : 0;
         let aiMaxSpeed = (1 - curveFactor * 0.12) * currentCar.maxSpecs.topSpeed * ai.difficulty * 0.82;
         
+        // Hold every AI racer motionless on the grid until countdown lights go out
+        if (inCountdown) {
+          ai.speed = 0;
+          return;
+        }
+
         // accelerate towards limits
         ai.speed += (aiMaxSpeed - ai.speed) * 0.15 * dt * 50;
         ai.position += (ai.speed / 3.6) * 100 * dt;
@@ -1414,7 +1468,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       });
 
       // 3b. CAR-ON-CAR CLASH DYNAMICS SIMULATOR
-      if (isPlaying && !isCountdown) {
+      if (isPlaying && !inCountdown) {
         const pProgress = trackPositionRef.current;
         aiDrivers.forEach((ai, aiIdx) => {
           if (ai.finished) return;
@@ -1422,14 +1476,14 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
           const dPos = pProgress - ai.position;
           const dLane = playerXRef.current - ai.lane;
           
-          // Collision bounded container box: Z impact depth < 160 units, horizontal width < 0.38 units
-          if (Math.abs(dPos) < 160 && Math.abs(dLane) < 0.38) {
+          // Collision bounded container box (tightened to 0.26 so adjacent grid slots don't phantom-clash on launch)
+          if (Math.abs(dPos) < 160 && Math.abs(dLane) < 0.26) {
             const now = Date.now();
             // cooldown to limit collision physics stuttering
             if (now - lastClashTimeRef.current > 180) {
               lastClashTimeRef.current = now;
               
-              const laneOverlap = 0.38 - Math.abs(dLane);
+              const laneOverlap = 0.26 - Math.abs(dLane);
               const pushSign = Math.sign(dLane) || (Math.random() < 0.5 ? -1 : 1);
               
               // Elastic rebound pushing vehicles laterally away
@@ -2081,14 +2135,33 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
               </div>
             )}
 
-            {/* Dynamic Countdown Text Indicator */}
-            {isPlaying && isCountdown && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/70 z-10 transition-all">
-                <div className="p-8 rounded-full border-4 border-red-500/30 text-white text-center flex flex-col gap-2">
-                  <h1 className="text-5xl font-extrabold tracking-widest text-red-500 animate-pulse glow-red font-sans">
-                    {countdownText}
-                  </h1>
-                  <span className="text-xs font-mono tracking-widest text-slate-300">ENGINES SPINNING</span>
+            {/* Synchronized F1 5-Light Starting Countdown HUD (keeps all 6 cars clearly visible on the grid) */}
+            {isPlaying && (isCountdown || countdownText === "GO!") && (
+              <div className="pointer-events-none absolute top-[22%] left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-3">
+                <div className="flex items-center gap-3 px-6 py-3.5 rounded-xl bg-slate-950/90 border border-slate-700/80 shadow-2xl backdrop-blur-md">
+                  {[1, 2, 3, 4, 5].map((n) => {
+                    const isLit = countdownLights >= n;
+                    const isGo = countdownText === "GO!";
+                    return (
+                      <div
+                        key={n}
+                        className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full border-2 transition-all duration-150 ${
+                          isGo
+                            ? "bg-emerald-400 border-emerald-200 shadow-[0_0_18px_rgba(52,211,153,0.95)]"
+                            : isLit
+                              ? "bg-red-500 border-red-300 shadow-[0_0_18px_rgba(239,68,68,0.95)]"
+                              : "bg-slate-900 border-slate-700"
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+                <div
+                  className={`text-5xl sm:text-6xl font-black tracking-widest uppercase drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)] ${
+                    countdownText === "GO!" ? "text-emerald-400" : "text-white"
+                  }`}
+                >
+                  {countdownText}
                 </div>
               </div>
             )}

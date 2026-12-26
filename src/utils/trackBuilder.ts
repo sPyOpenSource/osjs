@@ -1120,18 +1120,18 @@ export function buildRealisticTrack(
   const boxLongGeom = trackGeom(new THREE.PlaneGeometry(18, 260));
   const boxFrontGeom = trackGeom(new THREE.PlaneGeometry(280, 22));
   const gridSlots = [
-    { z: 0, lane: 0 },
-    { z: 500, lane: -0.45 },
-    { z: 1000, lane: 0.45 },
-    { z: 1500, lane: -0.45 },
-    { z: 2000, lane: 0.45 },
-    { z: 2500, lane: -0.45 },
+    { z: 0, lane: -0.85 },
+    { z: 0, lane: -0.51 },
+    { z: 0, lane: -0.17 },
+    { z: 0, lane: 0.17 },
+    { z: 0, lane: 0.51 },
+    { z: 0, lane: 0.85 },
   ];
   for (const slot of gridSlots) {
     const idx = Math.floor(slot.z / segmentLength) % len;
     const pSlot = getPoint(idx);
     const rSlot = boundaryVectors[idx].right;
-    const base = pSlot.clone().addScaledVector(rSlot, slot.lane * roadWidth * 0.65);
+    const base = pSlot.clone().addScaledVector(rSlot, slot.lane * roadWidth * 1.05);
     const box = new THREE.Group();
     box.position.copy(base);
     box.position.y += 2.1;

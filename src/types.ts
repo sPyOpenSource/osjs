@@ -30,7 +30,11 @@ export interface Car {
   accentColor: string;
   description: string;
   isFlyingCar?: boolean;
-  propulsionType?: "combustion" | "hybrid" | "spacex_thruster";
+  isSolarCar?: boolean;
+  solarArrayKw?: number; // peak solar array generation in kW
+  batteryKwh?: number;   // usable battery pack capacity in kWh
+  dragCoeff?: number;    // aerodynamic drag coefficient (Cd)
+  propulsionType?: "combustion" | "hybrid" | "spacex_thruster" | "solar_electric";
 }
 
 export interface Track {
@@ -49,6 +53,7 @@ export interface Track {
   description: string;
   curbColorPrimary: string;
   curbColorSecondary: string;
+  isSolarChallenge?: boolean;
 }
 
 export interface AIDriver {

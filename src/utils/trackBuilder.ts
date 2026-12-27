@@ -109,6 +109,22 @@ const BIOME_PALETTES: Record<string, BiomePalette> = {
     asphaltTint: "#272b33",
     fogDensity: 0.00009,
   },
+  stuart_highway: {
+    grassBase: "#b5532c",
+    grassStripe: "#c45f34",
+    grassAccent: "#944020",
+    gravelBase: "#c98b5b",
+    gravelLight: "#dca072",
+    gravelDark: "#a0683f",
+    treeShades: ["#4a5d32", "#5d6d3b", "#6e6c38", "#3f4e2a"],
+    trunkColor: "#6b4f3a",
+    hillColors: ["#9c4324", "#ba5731"],
+    barrierType: "armco",
+    barrierOffsetFactor: 2.05,
+    treeDensity: 0.22,
+    asphaltTint: "#302f32",
+    fogDensity: 0.000068,
+  },
 };
 
 function seededRandom(seed: number): () => number {

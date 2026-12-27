@@ -14,7 +14,7 @@ import {
   triggerImpactImpulse,
   stepImpactSpring,
 } from "../utils/collisionEffects";
-import { Play, Pause, RotateCcw, Volume2, VolumeX, Eye, Award, Compass, Sparkles, Rocket, Zap } from "lucide-react";
+import { Play, Pause, RotateCcw, Volume2, VolumeX, Eye, Award, Compass, Sparkles, Rocket, Zap, Sun, Cloud, BatteryCharging, ChevronLeft, ChevronRight, Home } from "lucide-react";
 
 interface RaceCanvasProps {
   currentCar: Car;
@@ -22,6 +22,7 @@ interface RaceCanvasProps {
   difficulty: "Rookie" | "Amateur" | "Pro" | "Legend";
   onRaceFinished: (data: { position: number; lapTimes: number[]; prizeEarned: number; speedRecord: number }) => void;
   onExit: () => void;
+  onRestart?: () => void;
 }
 
 // Key code mapping
@@ -91,6 +92,12 @@ function createTrackSegments(track: Track, segmentLength: number): RoadSegment[]
       if (i > 1300 && i < 2000) { curve = 3.5 * complexity; pitch = -80; }
       if (i > 2400 && i < 3300) { curve = 0.2; pitch = 0; }
       if (i > 3500 && i < 3700) curve = 2.2 * complexity;
+    } else if (track.id === "stuart_highway") {
+      // Long sweeping Australian Outback Stuart Highway straights with gentle rolling desert crests
+      if (i > 450 && i < 820) { curve = 0.75 * complexity; pitch = 24; }
+      else if (i > 1250 && i < 1650) { curve = -0.65 * complexity; pitch = -20; }
+      else if (i > 2200 && i < 2600) { curve = 0.85 * complexity; pitch = 28; }
+      else if (i > 3150 && i < 3650) { curve = -0.55 * complexity; pitch = -22; }
     } else {
       // Smooth sinusoidal Suzuka S-Curves instead of abrupt square-wave flips
       if (i > 150 && i < 450) curve = Math.sin(((i - 150) / 300) * Math.PI * 5) * 1.65 * complexity;
@@ -170,12 +177,15 @@ function createTrackSegments(track: Track, segmentLength: number): RoadSegment[]
   return segments;
 }
 
-export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRaceFinished, onExit }: RaceCanvasProps) {
+export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRaceFinished, onExit, onRestart }: RaceCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   
   // Game states
   const [isPlaying, setIsPlaying] = useState<boolean>(true);
+  const [isPaused, setIsPaused] = useState<boolean>(false);
+  const isPausedRef = useRef<boolean>(false);
+  const pauseStartedAtRef = useRef<number>(0);
   const [isCountdown, setIsCountdown] = useState<boolean>(true);
   const isCountdownRef = useRef<boolean>(true);
   const [countdownText, setCountdownText] = useState<string>("FORMATION READY");
@@ -183,6 +193,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
   const [cameraView, setCameraView] = useState<"chase" | "cockpit" | "hood">("chase");
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [transmissionMode, setTransmissionMode] = useState<"Auto" | "Manual">("Auto");
+  const racePositionRef = useRef<number>(6);
   
   // VTOL Flight Mode for Tesla / Flying Cars & Vehicle Dynamics (starts grounded on track)
   const [isFlightMode, setIsFlightMode] = useState<boolean>(false);
@@ -230,6 +241,32 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
   // Real voice team radio player (no on-screen text box)
   const teamRadioRef = useRef<TeamRadioPlayer | null>(null);
   const isMutedRef = useRef<boolean>(false);
+
+  // World Solar Challenge energy simulation refs & throttled HUD snapshot
+  const isSolarMode = !!(currentTrack.isSolarChallenge || currentCar.isSolarCar);
+  const solarSocRef = useRef<number>(82); // % battery state of charge
+  const solarModeRef = useRef<"eco" | "cruise" | "boost">("cruise");
+  const solarLowBattRef = useRef<boolean>(false);
+  const lastSolarHudUpdateRef = useRef<number>(0);
+  const [solarHud, setSolarHud] = useState<{
+    soc: number;
+    irradiance: number;
+    inKw: number;
+    outKw: number;
+    netKw: number;
+    driveMode: "eco" | "cruise" | "boost";
+    controlStop: string;
+    lowBattery: boolean;
+  }>({
+    soc: 82,
+    irradiance: 980,
+    inKw: 1.42,
+    outKw: 0,
+    netKw: 1.42,
+    driveMode: "cruise",
+    controlStop: "Darwin Start",
+    lowBattery: false,
+  });
 
   // Screen shake HUD feedback ref/state
   const [screenShakeAmount, setScreenShakeAmount] = useState<number>(0);
@@ -393,6 +430,10 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     } else if (currentTrack.id === "suzuka") {
       daySkyStart = "#4338ca"; // Japanese afternoon indigo elements
       daySkyEnd = "#fae8ff";   // lavender cyber haze
+    } else if (currentTrack.id === "stuart_highway") {
+      daySkyStart = "#0369a1"; // Blazing Australian Outback sky blue
+      daySkyEnd = "#fde68a";   // Warm golden desert horizon haze
+      daySunColor = "#fffbeb"; // Intense desert zenith sun
     }
 
     const scene = new THREE.Scene();
@@ -732,14 +773,27 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     const segments = createTrackSegments(currentTrack, segmentLength);
     segmentsRef.current = segments;
 
-    // Iconic staggered 2x2 F1 starting grid formation (P1 pole front-left down to P6 player back-right)
-    const racers = [
-      { name: "M. Verstappen", skill: 1.15, carId: "aston_valkyrie", carName: "AMR Valkyrie", color: "#1e3a8a", startZ: 1800, lane: -0.36 }, // P1
-      { name: "L. Hamilton", skill: 1.10, carId: "mclaren_p1", carName: "P1 GTR", color: "#f97316", startZ: 1440, lane: 0.36 },          // P2
-      { name: "C. Leclerc", skill: 1.05, carId: "ferrari_laferrari", carName: "LaFerrari", color: "#ef4444", startZ: 1080, lane: -0.36 }, // P3
-      { name: "S. Vettel", skill: 0.98, carId: "porsche_911", carName: "911 GT3 RS", color: "#22c55e", startZ: 720, lane: 0.36 },         // P4
-      { name: "L. Norris", skill: 0.95, carId: "porsche_911", carName: "911 GT3 RS", color: "#eab308", startZ: 360, lane: -0.36 }         // P5
-    ];
+    // Iconic staggered 2x2 starting grid formation (P1 pole front-left down to P6 player back-right)
+    const racers = isSolarMode
+      ? [
+          { name: "Innoptus Solar", skill: 1.06, carId: "solar_nuna", carName: "Infinite Solar", color: "#0284c7", startZ: 1800, lane: -0.36 }, // P1
+          { name: "Tokai Challenger", skill: 1.02, carId: "solar_sunswift", carName: "Tokai 2026", color: "#dc2626", startZ: 1440, lane: 0.36 }, // P2
+          { name: "Michigan Solar", skill: 0.98, carId: "solar_nuna", carName: "Astrum", color: "#1e3a8a", startZ: 1080, lane: -0.36 },          // P3
+          { name: "Agoria Solar", skill: 0.94, carId: "solar_sunswift", carName: "BluePoint", color: "#0f172a", startZ: 720, lane: 0.36 },      // P4
+          { name: "Sunswift UNSW", skill: 0.91, carId: "solar_sunswift", carName: "Sunswift 7", color: "#eab308", startZ: 360, lane: -0.36 }   // P5
+        ]
+      : [
+          { name: "M. Verstappen", skill: 1.15, carId: "aston_valkyrie", carName: "AMR Valkyrie", color: "#1e3a8a", startZ: 1800, lane: -0.36 }, // P1
+          { name: "L. Hamilton", skill: 1.10, carId: "mclaren_p1", carName: "P1 GTR", color: "#f97316", startZ: 1440, lane: 0.36 },          // P2
+          { name: "C. Leclerc", skill: 1.05, carId: "ferrari_laferrari", carName: "LaFerrari", color: "#ef4444", startZ: 1080, lane: -0.36 }, // P3
+          { name: "S. Vettel", skill: 0.98, carId: "porsche_911", carName: "911 GT3 RS", color: "#22c55e", startZ: 720, lane: 0.36 },         // P4
+          { name: "L. Norris", skill: 0.95, carId: "porsche_911", carName: "911 GT3 RS", color: "#eab308", startZ: 360, lane: -0.36 }         // P5
+        ];
+
+    // Reset solar challenge battery & drive mode on race init
+    solarSocRef.current = 82;
+    solarModeRef.current = "cruise";
+    solarLowBattRef.current = false;
 
     aiDriversRef.current = racers.map(r => ({
       name: r.name,
@@ -803,6 +857,31 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     }
   };
 
+  const setVirtualKey = (codes: string[], pressed: boolean) => {
+    codes.forEach((k) => {
+      keysPressedRef.current[k] = pressed;
+    });
+  };
+
+  const togglePause = () => {
+    if (!isPlaying) return;
+    const next = !isPausedRef.current;
+    isPausedRef.current = next;
+    setIsPaused(next);
+    if (next) {
+      pauseStartedAtRef.current = Date.now();
+      keysPressedRef.current = {};
+      if (engineGainNodeRef.current) engineGainNodeRef.current.gain.value = 0;
+      if (tireScreechGainNodeRef.current) tireScreechGainNodeRef.current.gain.value = 0;
+      if (screamerGainNodeRef.current) screamerGainNodeRef.current.gain.value = 0;
+    } else {
+      const pausedMs = Math.max(0, Date.now() - pauseStartedAtRef.current);
+      if (currentLapStartTimeRef.current > 0) currentLapStartTimeRef.current += pausedMs;
+      if (currentSectorStartTimeRef.current > 0) currentSectorStartTimeRef.current += pausedMs;
+      if (!isMutedRef.current && engineGainNodeRef.current) engineGainNodeRef.current.gain.value = 0.15;
+    }
+  };
+
   // Keyboard Event Listeners
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -811,30 +890,37 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         e.preventDefault();
       }
 
+      if ((e.code === "Escape" || e.code === "KeyP" || e.key.toLowerCase() === "p") && !e.repeat) {
+        togglePause();
+        return;
+      }
+
+      if (isPausedRef.current) return;
+
       keysPressedRef.current[e.code] = true;
       keysPressedRef.current[e.key.toLowerCase()] = true;
 
       // Handle manual gear shifts and views directly on keypress
-      if (KEYS.SHIFT_UP.includes(e.code) || KEYS.SHIFT_UP.includes(e.key)) {
+      if (!e.repeat && (KEYS.SHIFT_UP.includes(e.code) || KEYS.SHIFT_UP.includes(e.key))) {
         if (transmissionMode === "Manual" && gearRef.current < 7) {
           gearRef.current += 1;
           rmpRef.current = Math.max(2500, rmpRef.current - 3500); // realistic drop in rpm on higher gear ratio
         }
       }
-      if (KEYS.SHIFT_DOWN.includes(e.code) || KEYS.SHIFT_DOWN.includes(e.key)) {
+      if (!e.repeat && (KEYS.SHIFT_DOWN.includes(e.code) || KEYS.SHIFT_DOWN.includes(e.key))) {
         if (transmissionMode === "Manual" && gearRef.current > 1) {
           gearRef.current -= 1;
           rmpRef.current = Math.min(8400, rmpRef.current + 3200); // realistic rise in rpm on downshift
         }
       }
-      if (KEYS.CAMERA.includes(e.key)) {
+      if (!e.repeat && KEYS.CAMERA.includes(e.key)) {
         setCameraView(prev => {
           if (prev === "chase") return "cockpit";
           if (prev === "cockpit") return "hood";
           return "chase";
         });
       }
-      if (KEYS.FLIGHT.includes(e.code) || KEYS.FLIGHT.includes(e.key)) {
+      if (!e.repeat && (KEYS.FLIGHT.includes(e.code) || KEYS.FLIGHT.includes(e.key))) {
         if (currentCar.isFlyingCar) {
           setIsFlightMode(prev => {
             const next = !prev;
@@ -844,8 +930,14 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
           });
         }
       }
-      if (KEYS.REJOIN.includes(e.code) || KEYS.REJOIN.includes(e.key)) {
+      if (!e.repeat && (KEYS.REJOIN.includes(e.code) || KEYS.REJOIN.includes(e.key))) {
         isRejoiningTrackRef.current = true;
+      }
+      if (!e.repeat && isSolarMode && (e.code === "KeyB" || e.key.toLowerCase() === "b")) {
+        const order: Array<"eco" | "cruise" | "boost"> = ["eco", "cruise", "boost"];
+        const nextMode = order[(order.indexOf(solarModeRef.current) + 1) % order.length];
+        solarModeRef.current = nextMode;
+        setSolarHud((prev) => ({ ...prev, driveMode: nextMode }));
       }
     };
 
@@ -854,13 +946,19 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       keysPressedRef.current[e.key.toLowerCase()] = false;
     };
 
+    const handleBlur = () => {
+      keysPressedRef.current = {};
+    };
+
     window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("blur", handleBlur);
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
+      window.removeEventListener("blur", handleBlur);
     };
-  }, [transmissionMode, currentCar]);
+  }, [transmissionMode, currentCar, isPlaying, isSolarMode]);
 
   // Launch HTML5 Web Audio Synthesizer
   const initSynth = () => {
@@ -874,7 +972,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       const ctx = new AudioCtx();
       audioContextRef.current = ctx;
 
-      const isTesla = currentCar.isFlyingCar || currentCar.brand === "Tesla";
+      const isTesla = currentCar.isFlyingCar || currentCar.brand === "Tesla" || isSolarMode;
 
       // 1. Core Engine Oscillator Setup (Lower register mechanical roar / Electric turbine hum)
       const engineOsc = ctx.createOscillator();
@@ -1121,19 +1219,29 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     });
     playStartBeep(false);
 
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    for (let light = 2; light <= 5; light++) {
-      timers.push(
-        setTimeout(() => {
-          setCountdownLights(light);
-          setCountdownText(light === 5 ? "HOLD..." : "P6 • F1 GRID");
-          playStartBeep(false);
-        }, (light - 1) * 650)
-      );
-    }
+    let elapsed = 0;
+    let lastTick = Date.now();
+    let firedLight = 1;
+    let firedGo = false;
+    let firedClear = false;
 
-    timers.push(
-      setTimeout(() => {
+    const interval = setInterval(() => {
+      const now = Date.now();
+      const step = now - lastTick;
+      lastTick = now;
+      if (isPausedRef.current) return;
+      elapsed += step;
+
+      const nextLight = Math.min(5, Math.floor(elapsed / 650) + 1);
+      if (nextLight > firedLight) {
+        firedLight = nextLight;
+        setCountdownLights(nextLight);
+        setCountdownText(nextLight === 5 ? "HOLD..." : "P6 • F1 GRID");
+        playStartBeep(false);
+      }
+
+      if (!firedGo && elapsed >= 3450) {
+        firedGo = true;
         isCountdownRef.current = false;
         setIsCountdown(false);
         setCountdownLights(0);
@@ -1142,17 +1250,17 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         currentSectorStartTimeRef.current = Date.now();
         playStartBeep(true);
         requestCrewChiefRadio("setup advice");
-      }, 3450)
-    );
+      }
 
-    timers.push(
-      setTimeout(() => {
+      if (!firedClear && elapsed >= 4600) {
+        firedClear = true;
         setCountdownText("");
-      }, 4600)
-    );
+        clearInterval(interval);
+      }
+    }, 50);
 
     return () => {
-      timers.forEach(clearTimeout);
+      clearInterval(interval);
       cleanupSynth();
     };
   }, [isPlaying, currentTrack, currentCar]);
@@ -1196,6 +1304,17 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       const dt = Math.min(0.1, (time - lastTime) / 1000); // delta time capped to bypass slow frames
       lastTime = time;
 
+      if (isPausedRef.current) {
+        const renderer = threeRendererRef.current;
+        const scene = threeSceneRef.current;
+        const camera = threeCameraRef.current;
+        if (renderer && scene && camera) {
+          renderer.render(scene, camera);
+        }
+        animId = requestAnimationFrame(loop);
+        return;
+      }
+
       // 1. UPDATE PHYSICS & KEY INPUTS
       const speed = speedRef.current;
       const baseStats = currentCar.currentSpecs;
@@ -1213,14 +1332,26 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       // Surface-dependent speed & acceleration caps (VTOL flight ignores ground surfaces)
       const surfaceTopSpeedMult = isFlyingActive || !offroad ? 1.0 : (inGravel ? 0.50 : 0.40);
       const surfaceAccelMult = isFlyingActive || !offroad ? 1.0 : (inGravel ? 0.42 : 0.35);
-      const effectiveTopSpeed = topSpeedCap * surfaceTopSpeedMult;
+
+      // World Solar Challenge drive mode & low-battery limp cap
+      const sMode = solarModeRef.current;
+      const solarCapMult = !isSolarMode
+        ? 1.0
+        : solarLowBattRef.current
+          ? 0.42
+          : sMode === "eco"
+            ? 0.72
+            : sMode === "cruise"
+              ? 0.88
+              : 1.06;
+      const effectiveTopSpeed = topSpeedCap * surfaceTopSpeedMult * solarCapMult;
 
       // High Performance Friction & Acceleration coefficient curves
       let accelPower = 0;
       if (throttle) {
         // Base Acceleration 0-100 time in seconds maps to power multiplier
         const accelerationFactor = 5.5 / baseStats.acceleration; 
-        accelPower = 110 * accelerationFactor * surfaceAccelMult; 
+        accelPower = 110 * accelerationFactor * surfaceAccelMult * (isSolarMode ? (sMode === "eco" ? 0.72 : sMode === "boost" ? 1.32 : 0.95) : 1.0); 
         // SpaceX Sub-Orbital Cold-Gas Rocket boost when in flight mode!
         if (currentCar.isFlyingCar && isFlightModeRef.current) {
           accelPower *= 1.25;
@@ -1261,6 +1392,48 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         newSpeed = Math.max(effectiveTopSpeed, newSpeed - excessDrop - 45 * dt);
       }
       speedRef.current = newSpeed;
+
+      // World Solar Challenge real-time solar irradiance, cloud waves, v³ aero draw & regen braking
+      if (isSolarMode && !inCountdown) {
+        const elapsedSec = time * 0.001;
+        // Smooth outback sun cycle drifting between full desert sun (1030 W/m²) and passing cloud bands (440 W/m²)
+        const cloudWave = 0.5 + 0.5 * Math.sin(elapsedSec * 0.14 + 0.6) * Math.cos(elapsedSec * 0.07);
+        const irradiance = Math.round(440 + cloudWave * 590);
+        const peakArrayKw = currentCar.solarArrayKw ?? 1.4;
+        const packKwh = currentCar.batteryKwh ?? 5.0;
+        const cdFactor = (currentCar.dragCoeff ?? 0.09) / 0.09;
+
+        const inKw = (irradiance / 1000) * peakArrayKw;
+        const speedNorm = newSpeed / 120;
+        // Real aero power scales with v³; braking recovers energy via regenerative motor
+        const driveDraw = throttle ? (0.45 + Math.pow(speedNorm, 2.75) * 1.45 * cdFactor) * (sMode === "eco" ? 0.78 : sMode === "boost" ? 1.42 : 1.0) : 0.12;
+        const regenKw = brake && newSpeed > 15 ? Math.min(1.6, newSpeed * 0.012) : 0;
+        const outKw = Math.max(0, driveDraw - regenKw);
+        const netKw = inKw - outKw;
+
+        // Scaled time acceleration so battery strategy visibly matters within a 2-lap stage
+        const deltaSoc = (netKw / packKwh) * dt * 100 * 0.18;
+        solarSocRef.current = THREE.MathUtils.clamp(solarSocRef.current + deltaSoc, 0, 100);
+        if (solarSocRef.current <= 0.1) solarLowBattRef.current = true;
+        else if (solarSocRef.current >= 8) solarLowBattRef.current = false;
+
+        if (time - lastSolarHudUpdateRef.current > 160) {
+          lastSolarHudUpdateRef.current = time;
+          const totalPct = THREE.MathUtils.clamp(trackPositionRef.current / (totalTrackLengthZ * totalLaps), 0, 1);
+          const stopIdx = Math.min(5, Math.floor(totalPct * 6));
+          const stops = ["Darwin Start", "Katherine", "Tennant Creek", "Alice Springs", "Coober Pedy", "Adelaide Finish"];
+          setSolarHud({
+            soc: Math.round(solarSocRef.current),
+            irradiance,
+            inKw: Number(inKw.toFixed(2)),
+            outKw: Number(outKw.toFixed(2)),
+            netKw: Number(netKw.toFixed(2)),
+            driveMode: solarModeRef.current,
+            controlStop: stops[stopIdx],
+            lowBattery: solarLowBattRef.current,
+          });
+        }
+      }
 
       if (newSpeed > speedRecordRef.current) {
         speedRecordRef.current = Math.round(newSpeed);
@@ -1458,12 +1631,13 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
           requestCrewChiefRadio("won race");
 
           // Determine final place
-          const earnedCoins = Math.max(15000, 100000 - (racePosition - 1) * 15000);
+          const finalPos = racePositionRef.current || racePosition;
+          const earnedCoins = Math.max(15000, 100000 - (finalPos - 1) * 15000);
           onRaceFinished({
-            position: racePosition,
+            position: finalPos,
             lapTimes: lapTimesRef.current,
             prizeEarned: earnedCoins,
-            speedRecord: Math.round(speedRecord)
+            speedRecord: Math.round(speedRecordRef.current)
           });
           return;
         } else {
@@ -1611,11 +1785,17 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         finished: false
       });
 
-      // Sort by progress desc
+      // Sort by progress desc & compute live gap to leader across all laps
       liveLadder.sort((a, b) => b.progress - a.progress);
-      setLiveLeaderboard(liveLadder);
+      const leaderProgress = liveLadder[0]?.progress ?? 0;
+      const ladderWithGaps = liveLadder.map((entry) => ({
+        ...entry,
+        distanceLeft: Math.max(0, leaderProgress - entry.progress),
+      }));
+      setLiveLeaderboard(ladderWithGaps);
 
-      const computedPos = liveLadder.findIndex(x => x.name === "YOU") + 1;
+      const computedPos = ladderWithGaps.findIndex(x => x.name === "YOU") + 1;
+      racePositionRef.current = computedPos;
       setRacePosition(computedPos);
 
       // 4. CHASE SCENIC 3D CAMERA PIPELINE WITH THREE.JS
@@ -1961,20 +2141,20 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     <div className="relative w-full h-screen bg-[#070b10] text-white select-none overflow-hidden">
       
       {/* Simulation Master Header Panel (Floating Dynamic Island HUD) */}
-      <div className="absolute top-6 left-1/2 transform -translate-x-1/2 w-[calc(100%-48px)] lg:w-[calc(100%-720px)] max-w-xl z-25 flex items-center justify-between px-5 py-2.5 bg-[#070a0f]/35 backdrop-blur-md rounded-xl border border-slate-800/50 shadow-2xl">
-        <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-lg bg-red-600/10 text-red-500 border border-red-500/20 shrink-0">
-            <Award className="w-4 h-4" />
+      <div className="absolute top-3 sm:top-5 left-1/2 transform -translate-x-1/2 w-[calc(100%-24px)] lg:w-[calc(100%-704px)] max-w-2xl z-30 flex items-center justify-between gap-2 px-3 sm:px-4 py-2 bg-[#070a0f]/75 backdrop-blur-md rounded-xl border border-slate-700/60 shadow-2xl">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className={`p-1.5 rounded-lg border shrink-0 ${isSolarMode ? "bg-amber-500/10 text-amber-400 border-amber-500/25" : "bg-red-600/10 text-red-500 border-red-500/25"}`}>
+            {isSolarMode ? <Sun className="w-4 h-4" /> : <Award className="w-4 h-4" />}
           </div>
           <div className="min-w-0">
-            <h1 className="text-sm font-bold tracking-tight text-white uppercase truncate">{currentTrack.name}</h1>
-            <p className="text-[10px] font-mono text-slate-400 truncate">{currentTrack.location} • {currentTrack.corners} Corners</p>
+            <h1 className="text-xs sm:text-sm font-bold tracking-tight text-white uppercase truncate">{currentTrack.name}</h1>
+            <p className="text-[10px] font-mono text-slate-400 truncate hidden sm:block">{currentTrack.location} • {isSolarMode ? "Solar Endurance" : `${currentTrack.corners} Corners`}</p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
           {currentCar.isFlyingCar && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1">
               <button
                 onClick={() => {
                   setIsFlightMode(m => {
@@ -1984,33 +2164,34 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
                     return next;
                   });
                 }}
-                className={`px-3 py-1 rounded-md text-[10px] font-mono font-bold border transition flex items-center gap-1.5 cursor-pointer ${
+                className={`px-2 py-1 rounded-md text-[10px] font-mono font-bold border transition flex items-center gap-1 cursor-pointer ${
                   isFlightMode 
                     ? "bg-cyan-950/90 border-cyan-400 text-cyan-300 shadow-[0_0_12px_rgba(6,182,212,0.4)]" 
                     : "bg-slate-900 border-slate-700 hover:bg-slate-800 text-slate-300"
                 }`}
-                title="Toggle VTOL Flight Mode (Shortcut: F)"
+                title="Toggle VTOL Flight Mode (F)"
+                aria-label="Toggle VTOL Flight Mode"
               >
                 <Rocket className={`w-3.5 h-3.5 ${isFlightMode ? "text-cyan-400 animate-pulse" : "text-slate-400"}`} />
-                <span>FLIGHT: <span className={isFlightMode ? "text-cyan-400" : "text-slate-400"}>{isFlightMode ? "VTOL" : "GROUND"}</span> [F]</span>
+                <span className="hidden md:inline">{isFlightMode ? "VTOL" : "FLY"} [F]</span>
               </button>
 
               {isFlightMode && (
-                <div className="flex items-center gap-1 bg-cyan-950/80 border border-cyan-500/40 px-2 py-0.5 rounded text-[10px] font-mono text-cyan-300">
-                  <span>ALT: {flightAltDisplay}m</span>
+                <div className="hidden sm:flex items-center gap-1 bg-cyan-950/80 border border-cyan-500/40 px-1.5 py-0.5 rounded text-[10px] font-mono text-cyan-300">
+                  <span>{flightAltDisplay}m</span>
                   <button
                     onClick={() => { targetFlightAltitudeRef.current = Math.min(650, targetFlightAltitudeRef.current + 35); }}
                     className="px-1 py-0.5 bg-cyan-900/60 hover:bg-cyan-800 rounded font-bold text-white text-[9px] cursor-pointer"
-                    title="Climb (Shortcut: E)"
+                    title="Climb (E)"
                   >
-                    ▲ E
+                    ▲
                   </button>
                   <button
                     onClick={() => { targetFlightAltitudeRef.current = Math.max(15, targetFlightAltitudeRef.current - 35); }}
                     className="px-1 py-0.5 bg-cyan-900/60 hover:bg-cyan-800 rounded font-bold text-white text-[9px] cursor-pointer"
-                    title="Descend (Shortcut: Q)"
+                    title="Descend (Q)"
                   >
-                    ▼ Q
+                    ▼
                   </button>
                 </div>
               )}
@@ -2019,41 +2200,68 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
 
           <button
             onClick={() => { isRejoiningTrackRef.current = true; }}
-            className="px-2.5 py-1 rounded-md text-[10px] font-mono font-bold border transition bg-slate-900 border-slate-700 hover:bg-slate-800 text-slate-200 cursor-pointer flex items-center gap-1"
-            title="Smoothly steer back to track centerline (Shortcut: R)"
+            className="px-2 py-1 rounded-md text-[10px] font-mono font-bold border transition bg-slate-900/80 border-slate-700 hover:bg-slate-800 text-slate-200 cursor-pointer flex items-center gap-1"
+            title="Rejoin track centerline (R)"
+            aria-label="Rejoin track"
           >
             <RotateCcw className="w-3 h-3 text-amber-400" />
-            <span className="hidden sm:inline">TRACK [R]</span>
+            <span className="hidden sm:inline">[R]</span>
           </button>
 
           <button
             onClick={() => setTransmissionMode(m => m === "Auto" ? "Manual" : "Auto")}
-            className="px-2.5 py-1 rounded-md text-[10px] font-mono font-bold border transition bg-slate-900 border-slate-700 hover:bg-slate-800 text-slate-200 cursor-pointer"
+            className="px-2 py-1 rounded-md text-[10px] font-mono font-bold border transition bg-slate-900/80 border-slate-700 hover:bg-slate-800 text-slate-200 cursor-pointer"
+            title="Toggle Auto / Manual Gearbox"
           >
-            GBX: <span className="text-red-500">{transmissionMode === "Auto" ? "AT" : "MT"}</span>
+            <span className={isSolarMode ? "text-amber-400" : "text-red-400"}>{transmissionMode === "Auto" ? "AT" : "MT"}</span>
           </button>
 
           <button
             onClick={toggleMute}
-            className="p-1.5 rounded-lg border border-slate-700 bg-slate-900/50 hover:bg-slate-800 text-slate-300 transition cursor-pointer"
+            className="p-1.5 rounded-md border border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-slate-300 transition cursor-pointer"
+            title={isMuted ? "Unmute Audio & Radio" : "Mute Audio & Radio"}
+            aria-label={isMuted ? "Unmute Audio" : "Mute Audio"}
           >
-            {isMuted ? <VolumeX className="w-3.5 h-3.5 text-red-500" /> : <Volume2 className="w-3.5 h-3.5 text-emerald-500" />}
+            {isMuted ? <VolumeX className="w-3.5 h-3.5 text-red-400" /> : <Volume2 className="w-3.5 h-3.5 text-emerald-400" />}
+          </button>
+
+          <button
+            onClick={togglePause}
+            className={`p-1.5 rounded-md border transition cursor-pointer ${isPaused ? "border-yellow-400 bg-yellow-500/20 text-yellow-300" : "border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-slate-200"}`}
+            title="Pause Race (Esc / P)"
+            aria-label="Pause Race"
+          >
+            {isPaused ? <Play className="w-3.5 h-3.5 fill-current" /> : <Pause className="w-3.5 h-3.5" />}
           </button>
 
           <button
             onClick={onExit}
-            className="px-3 py-1.5 rounded-lg text-[10px] font-bold tracking-wide uppercase border border-red-500/30 text-red-400 bg-red-950/10 hover:bg-red-500 hover:text-white transition cursor-pointer shrink-0"
+            className="px-2.5 py-1 rounded-md text-[10px] font-bold tracking-wide uppercase border border-red-500/35 text-red-300 bg-red-950/30 hover:bg-red-600 hover:text-white transition cursor-pointer shrink-0"
+            title="Exit to Lobby"
           >
             Exit
           </button>
         </div>
       </div>
 
+      {/* Compact Responsive Telemetry Strip (Visible on Mobile / Tablet where sidebars are hidden) */}
+      {isPlaying && (
+        <div className="lg:hidden absolute top-[62px] left-1/2 -translate-x-1/2 z-20 flex items-center gap-3 px-3.5 py-1.5 rounded-xl bg-[#070a0f]/75 border border-slate-700/60 backdrop-blur-md font-mono text-xs shadow-xl">
+          <span className="font-black text-yellow-400">P{racePosition}</span>
+          <span className="text-slate-600">|</span>
+          <span className="text-slate-200 font-bold">L{lapCountRef.current}/{totalLaps}</span>
+          <span className="text-slate-600">|</span>
+          <span className={`font-black ${isSolarMode ? "text-amber-300" : "text-red-400"}`}>{Math.round(speedRef.current)} <span className="text-[9px] text-slate-400">KM/H</span></span>
+          <span className="text-slate-600">|</span>
+          <span className="text-slate-200 font-bold">G{gearRef.current}</span>
+        </div>
+      )}
+
       {/* Main Track, Leaderboard and Telemetry Layout split */}
       <div className="absolute inset-0 w-full h-full overflow-hidden">
         
         {/* Left Hand: Sector Times, Competitors list (Floating Overlay) */}
-        <div className="absolute left-6 top-6 bottom-6 w-80 z-10 bg-[#070a0f]/35 backdrop-blur-md border border-slate-800/50 p-5 rounded-xl flex flex-col gap-5 overflow-y-auto hidden lg:flex pointer-events-auto shadow-2xl">
+        <div className="absolute left-6 top-6 bottom-6 w-80 z-10 bg-transparent border border-slate-800/50 p-5 rounded-xl flex flex-col gap-5 overflow-y-auto hidden lg:flex pointer-events-auto">
           
           {/* Race Leaderboard */}
           <div className="flex flex-col gap-3">
@@ -2079,7 +2287,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
                   <div className="text-right">
                     <p className="text-xs font-mono font-medium">{pos.carName}</p>
                     <p className="text-[10px] font-mono text-slate-400">
-                      {pos.finished ? "FINISHED" : `+${Math.round(pos.distanceLeft)}m`}
+                      {pos.finished ? "FINISHED" : idx === 0 ? "LEADER" : `+${Math.round(pos.distanceLeft)}m`}
                     </p>
                   </div>
                 </div>
@@ -2151,38 +2359,74 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
               }}
             />
 
+            {/* Pause Modal Overlay */}
+            {isPlaying && isPaused && (
+              <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-6">
+                <div className="w-full max-w-sm bg-[#0c0e14]/95 border border-slate-700/80 rounded-2xl p-6 shadow-2xl space-y-5 text-center">
+                  <div>
+                    <p className="text-[10px] font-mono uppercase tracking-widest text-yellow-400 font-bold">{currentTrack.name}</p>
+                    <h2 className="text-2xl font-black uppercase tracking-wider text-white mt-1 italic">RACE PAUSED</h2>
+                    <p className="text-xs font-mono text-slate-400 mt-1">P{racePosition} • Lap {lapCountRef.current}/{totalLaps} • {Math.round(speedRef.current)} km/h</p>
+                  </div>
+                  <div className="flex flex-col gap-2.5">
+                    <button
+                      onClick={togglePause}
+                      className="w-full py-3 rounded-xl bg-yellow-500 hover:bg-yellow-400 text-black font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition"
+                    >
+                      <Play className="w-4 h-4 fill-current" /> Resume Race
+                    </button>
+                    {onRestart && (
+                      <button
+                        onClick={onRestart}
+                        className="w-full py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" /> Restart Race
+                      </button>
+                    )}
+                    <button
+                      onClick={onExit}
+                      className="w-full py-3 rounded-xl bg-red-950/40 hover:bg-red-600 border border-red-500/40 text-red-300 hover:text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition"
+                    >
+                      <Home className="w-3.5 h-3.5" /> Exit to Garage
+                    </button>
+                  </div>
+                  <p className="text-[10px] font-mono text-slate-500">Press <kbd className="px-1.5 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-300">Esc</kbd> or <kbd className="px-1.5 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-300">P</kbd> to resume</p>
+                </div>
+              </div>
+            )}
+
             {/* Dynamic Off-Track / Flight Airspace Freedom Banner */}
-            {isPlaying && isOffTrack && (
-              <div id="offroad-hud-banner" className="absolute top-[22%] left-1/2 transform -translate-x-1/2 z-20 flex items-center gap-2.5 px-4 py-2 rounded-xl bg-slate-950/85 border border-emerald-500/50 text-emerald-300 shadow-2xl backdrop-blur-md font-mono text-xs">
-                <Compass className="w-4 h-4 text-emerald-400 animate-pulse" />
-                <span className="font-bold">
-                  {isFlightMode ? "VTOL AIRSPACE FREEDOM (UNCONSTRAINED)" : "OPEN-TERRAIN OFF-ROAD FREEDOM"}
+            {isPlaying && isOffTrack && !isPaused && (
+              <div id="offroad-hud-banner" className={`absolute ${isSolarMode ? "top-[164px] lg:top-[132px]" : "top-[106px] lg:top-[76px]"} left-1/2 transform -translate-x-1/2 z-20 flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-slate-950/85 border border-emerald-500/50 text-emerald-300 shadow-2xl backdrop-blur-md font-mono text-[11px]`}>
+                <Compass className="w-3.5 h-3.5 text-emerald-400 animate-pulse shrink-0" />
+                <span className="font-bold whitespace-nowrap">
+                  {isFlightMode ? "AIRSPACE" : "OFF-TRACK"}
                 </span>
-                <span className="text-[10px] text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-700">
-                  {Math.round(Math.abs(playerXRef.current) * 35)}m from track
+                <span className="text-[10px] text-slate-300 bg-slate-900 px-1.5 py-0.5 rounded border border-slate-700 whitespace-nowrap">
+                  {Math.round(Math.abs(playerXRef.current) * 35)}m
                 </span>
                 <button
                   onClick={() => { isRejoiningTrackRef.current = true; }}
-                  className="px-2 py-0.5 rounded bg-emerald-600/80 hover:bg-emerald-500 text-white font-bold text-[10px] uppercase cursor-pointer transition shadow"
+                  className="px-2 py-0.5 rounded bg-emerald-600/85 hover:bg-emerald-500 text-white font-bold text-[10px] uppercase cursor-pointer transition whitespace-nowrap"
                   title="Smoothly steer back to track centerline"
                 >
-                  Rejoin Track [R]
+                  Rejoin [R]
                 </button>
               </div>
             )}
 
             {/* Authentic Formula 1 5-Red-Lights-Out Starting Gantry HUD */}
-            {isPlaying && (isCountdown || countdownText === "LIGHTS OUT!") && (
-              <div className="pointer-events-none absolute top-[20%] left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2.5">
-                <div className="flex items-center gap-3 px-6 py-3 rounded-xl bg-slate-950/92 border border-slate-700/80 shadow-2xl backdrop-blur-md">
+            {isPlaying && !isPaused && (isCountdown || countdownText === "LIGHTS OUT!") && (
+              <div className={`pointer-events-none absolute ${isSolarMode ? "top-[29%]" : "top-[22%]"} left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2.5`}>
+                <div className="flex items-center gap-3 px-5 py-2.5 rounded-xl bg-slate-950/92 border border-slate-700/80 shadow-2xl backdrop-blur-md">
                   {[1, 2, 3, 4, 5].map((n) => {
                     const isLit = countdownLights >= n;
                     const isGo = countdownText === "LIGHTS OUT!";
                     return (
                       <div key={n} className="flex flex-col gap-1.5">
-                        <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full border-2 bg-slate-900 border-slate-700" />
+                        <div className="w-6 h-6 sm:w-8 sm:h-8 rounded-full border-2 bg-slate-900 border-slate-700" />
                         <div
-                          className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full border-2 transition-all duration-100 ${
+                          className={`w-6 h-6 sm:w-8 sm:h-8 rounded-full border-2 transition-all duration-100 ${
                             isGo
                               ? "bg-emerald-400 border-emerald-200 shadow-[0_0_20px_rgba(52,211,153,0.95)]"
                               : isLit
@@ -2195,11 +2439,72 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
                   })}
                 </div>
                 <div
-                  className={`text-3xl sm:text-4xl font-black tracking-widest uppercase drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)] ${
+                  className={`text-2xl sm:text-4xl font-black tracking-widest uppercase drop-shadow-[0_4px_16px_rgba(0,0,0,0.9)] ${
                     countdownText === "LIGHTS OUT!" ? "text-emerald-400" : "text-white"
                   }`}
                 >
                   {countdownText}
+                </div>
+              </div>
+            )}
+
+            {/* World Solar Challenge Live Energy & Control Stop HUD */}
+            {isPlaying && isSolarMode && (
+              <div className="absolute top-[102px] lg:top-[72px] left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-2.5 px-3.5 py-2 rounded-xl bg-slate-950/88 border border-amber-500/40 shadow-2xl backdrop-blur-md text-[11px] font-mono max-w-[calc(100%-24px)]">
+                <div className="flex items-center gap-1.5 text-amber-300 font-bold">
+                  {solarHud.irradiance >= 720 ? (
+                    <Sun className="w-4 h-4 text-amber-400" />
+                  ) : (
+                    <Cloud className="w-4 h-4 text-slate-300" />
+                  )}
+                  <span>{solarHud.irradiance} W/m²</span>
+                </div>
+
+                <div className="flex items-center gap-2 border-l border-slate-700 pl-3">
+                  <BatteryCharging className={`w-4 h-4 ${solarHud.lowBattery ? "text-red-400 animate-pulse" : solarHud.soc < 25 ? "text-amber-400" : "text-emerald-400"}`} />
+                  <div className="w-24 h-2.5 rounded-full bg-slate-800 overflow-hidden border border-slate-700">
+                    <div
+                      className={`h-full transition-all duration-150 ${solarHud.lowBattery ? "bg-red-500" : solarHud.soc < 25 ? "bg-amber-400" : "bg-emerald-400"}`}
+                      style={{ width: `${solarHud.soc}%` }}
+                    />
+                  </div>
+                  <span className={`font-black ${solarHud.lowBattery ? "text-red-400" : "text-white"}`}>{solarHud.soc}%</span>
+                </div>
+
+                <div className="flex items-center gap-2 border-l border-slate-700 pl-3 text-[11px]">
+                  <span className="text-amber-300">+{solarHud.inKw.toFixed(1)} kW</span>
+                  <span className="text-slate-500">|</span>
+                  <span className="text-sky-300">-{solarHud.outKw.toFixed(1)} kW</span>
+                  <span className={`font-bold ${solarHud.netKw >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                    ({solarHud.netKw >= 0 ? "+" : ""}{solarHud.netKw.toFixed(1)})
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1 border-l border-slate-700 pl-3">
+                  {(["eco", "cruise", "boost"] as const).map((m) => (
+                    <button
+                      key={m}
+                      onClick={() => {
+                        solarModeRef.current = m;
+                        setSolarHud((prev) => ({ ...prev, driveMode: m }));
+                      }}
+                      className={`px-2 py-0.5 rounded text-[10px] font-black uppercase cursor-pointer transition ${
+                        solarHud.driveMode === m
+                          ? m === "boost"
+                            ? "bg-amber-500 text-black"
+                            : m === "eco"
+                              ? "bg-emerald-500 text-black"
+                              : "bg-sky-500 text-black"
+                          : "bg-slate-800 text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="hidden sm:flex items-center gap-1 border-l border-slate-700 pl-3 text-[10px] font-bold text-amber-200/90 uppercase tracking-wider">
+                  <span>{solarHud.controlStop}</span>
                 </div>
               </div>
             )}
@@ -2251,7 +2556,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
                         const ratio = currentRpm / 9000;
                         const threshold = (idx + 1) / 10;
                         const isActive = ratio >= threshold;
-                        let colorClass = "bg-slate-850";
+                        let colorClass = "bg-slate-800";
                         if (isActive) {
                           if (idx < 4) colorClass = "bg-emerald-500 shadow-[0_0_8px_#10b981]";
                           else if (idx < 7) colorClass = "bg-yellow-400 shadow-[0_0_8px_#facc15]";
@@ -2326,8 +2631,8 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
                       </div>
 
                       {/* Center Brand Badge */}
-                      <div className="px-2 py-0.5 rounded bg-gradient-to-r from-red-600 to-red-800 text-white font-black text-[8px] sm:text-[9px] tracking-widest uppercase border border-red-500 shadow">
-                        F1 • PRO
+                      <div className={`px-2 py-0.5 rounded bg-gradient-to-r text-white font-black text-[8px] sm:text-[9px] tracking-widest uppercase border shadow ${isSolarMode ? "from-amber-600 to-amber-800 border-amber-400" : "from-red-600 to-red-800 border-red-500"}`}>
+                        {isSolarMode ? "SOLAR • WSC" : "F1 • PRO"}
                       </div>
 
                       {/* Right Dial Buttons */}
@@ -2346,102 +2651,181 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
             )}
 
             {/* Viewport Camera Changer Overlay */}
-            {isPlaying && (
-              <div className="absolute bottom-6 left-1/2 transform -translate-x-1/2 flex gap-2 z-30 opacity-75 hover:opacity-100 transition duration-150">
-                <button
-                  onClick={() => setCameraView("chase")}
-                  className={`p-2 rounded-lg border text-xs font-mono font-bold transition flex items-center gap-1.5 ${
-                    cameraView === "chase" ? "bg-red-600 border-red-500 text-white" : "bg-slate-950/90 border-slate-800 text-slate-300"
-                  }`}
-                >
-                  <Eye className="w-3.5 h-3.5" /> CHASE VIEW
-                </button>
-                <button
-                  onClick={() => setCameraView("cockpit")}
-                  className={`p-2 rounded-lg border text-xs font-mono font-bold transition flex items-center gap-1.5 ${
-                    cameraView === "cockpit" ? "bg-red-600 border-red-500 text-white" : "bg-slate-950/90 border-slate-800 text-slate-300"
-                  }`}
-                >
-                  <Eye className="w-3.5 h-3.5" /> COCKPIT
-                </button>
-                <button
-                  onClick={() => setCameraView("hood")}
-                  className={`p-2 rounded-lg border text-xs font-mono font-bold transition flex items-center gap-1.5 ${
-                    cameraView === "hood" ? "bg-red-600 border-red-500 text-white" : "bg-slate-950/90 border-slate-800 text-slate-300"
-                  }`}
-                >
-                  <Eye className="w-3.5 h-3.5" /> HOOD VIEW
-                </button>
+            {isPlaying && !isPaused && (
+              <div className="absolute bottom-24 lg:bottom-5 left-1/2 transform -translate-x-1/2 flex items-center gap-1.5 p-1 rounded-xl bg-slate-950/75 border border-slate-700/60 backdrop-blur-md z-30 shadow-xl">
+                {(["chase", "cockpit", "hood"] as const).map((view) => (
+                  <button
+                    key={view}
+                    onClick={() => setCameraView(view)}
+                    className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[10px] sm:text-xs font-mono font-bold transition flex items-center gap-1.5 cursor-pointer uppercase ${
+                      cameraView === view
+                        ? isSolarMode
+                          ? "bg-amber-500 text-black shadow"
+                          : "bg-red-600 text-white shadow"
+                        : "text-slate-300 hover:bg-white/10 hover:text-white"
+                    }`}
+                  >
+                    <Eye className="w-3 h-3" /> {view}
+                  </button>
+                ))}
+                <span className="hidden sm:inline text-[9px] font-mono text-slate-400 px-1.5 border-l border-slate-700">[C]</span>
+              </div>
+            )}
+
+            {/* Responsive Touch Steering & Pedals (Mobile / Tablet only) */}
+            {isPlaying && !isPaused && (
+              <div className="lg:hidden absolute inset-x-4 bottom-4 z-30 flex items-end justify-between pointer-events-none select-none">
+                <div className="flex gap-2.5 pointer-events-auto">
+                  <button
+                    type="button"
+                    aria-label="Steer Left"
+                    onPointerDown={(e) => { e.preventDefault(); setVirtualKey(KEYS.LEFT, true); }}
+                    onPointerUp={() => setVirtualKey(KEYS.LEFT, false)}
+                    onPointerLeave={() => setVirtualKey(KEYS.LEFT, false)}
+                    onPointerCancel={() => setVirtualKey(KEYS.LEFT, false)}
+                    className="w-16 h-16 rounded-2xl bg-slate-950/75 active:bg-white/25 border border-slate-600/70 backdrop-blur-md flex items-center justify-center text-white shadow-xl touch-none"
+                  >
+                    <ChevronLeft className="w-8 h-8" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Steer Right"
+                    onPointerDown={(e) => { e.preventDefault(); setVirtualKey(KEYS.RIGHT, true); }}
+                    onPointerUp={() => setVirtualKey(KEYS.RIGHT, false)}
+                    onPointerLeave={() => setVirtualKey(KEYS.RIGHT, false)}
+                    onPointerCancel={() => setVirtualKey(KEYS.RIGHT, false)}
+                    className="w-16 h-16 rounded-2xl bg-slate-950/75 active:bg-white/25 border border-slate-600/70 backdrop-blur-md flex items-center justify-center text-white shadow-xl touch-none"
+                  >
+                    <ChevronRight className="w-8 h-8" />
+                  </button>
+                </div>
+                <div className="flex gap-2.5 pointer-events-auto">
+                  <button
+                    type="button"
+                    aria-label="Brake"
+                    onPointerDown={(e) => { e.preventDefault(); setVirtualKey(KEYS.DOWN, true); }}
+                    onPointerUp={() => setVirtualKey(KEYS.DOWN, false)}
+                    onPointerLeave={() => setVirtualKey(KEYS.DOWN, false)}
+                    onPointerCancel={() => setVirtualKey(KEYS.DOWN, false)}
+                    className="w-16 h-16 rounded-2xl bg-red-950/75 active:bg-red-600 border border-red-500/60 backdrop-blur-md flex items-center justify-center text-red-200 font-mono font-black text-[10px] tracking-wider shadow-xl touch-none"
+                  >
+                    BRK
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Throttle"
+                    onPointerDown={(e) => { e.preventDefault(); setVirtualKey(KEYS.UP, true); }}
+                    onPointerUp={() => setVirtualKey(KEYS.UP, false)}
+                    onPointerLeave={() => setVirtualKey(KEYS.UP, false)}
+                    onPointerCancel={() => setVirtualKey(KEYS.UP, false)}
+                    className={`w-18 h-16 rounded-2xl border backdrop-blur-md flex items-center justify-center font-mono font-black text-[11px] tracking-wider shadow-xl touch-none ${
+                      isSolarMode
+                        ? "bg-amber-950/75 active:bg-amber-500 active:text-black border-amber-500/60 text-amber-200"
+                        : "bg-emerald-950/75 active:bg-emerald-500 active:text-black border-emerald-500/60 text-emerald-200"
+                    }`}
+                  >
+                    GAS
+                  </button>
+                </div>
               </div>
             )}
           </div>
 
         {/* Right Hand Side: Digital Dashboard Instrument console (Floating Overlay) */}
-        <div className="absolute right-6 top-6 bottom-6 w-80 z-10 bg-[#070a0f]/35 backdrop-blur-md border border-slate-800/50 p-5 rounded-xl flex flex-col justify-between hidden lg:flex pointer-events-auto shadow-2xl">
+        <div className="absolute right-6 top-6 bottom-6 w-80 z-10 bg-transparent border border-slate-800/70 p-5 rounded-xl flex flex-col justify-between hidden lg:flex pointer-events-auto overflow-y-auto">
           
-          {/* Driver guide instructions */}
-          <div className="p-4 rounded-xl bg-slate-900/25 border border-slate-800/50">
-            <h3 className="text-xs font-bold tracking-widest text-slate-400 uppercase mb-3 flex items-center gap-1.5">
-              🎮 DRIVER TELEMETRY GUIDELINES
+          {/* Compact Keycap Controls */}
+          <div className="p-4 rounded-xl bg-slate-900/40 border border-slate-800/60">
+            <h3 className="text-[11px] font-bold tracking-widest text-slate-300 uppercase mb-3 flex items-center gap-1.5">
+              CONTROLS
             </h3>
-            <div className="flex flex-col gap-2.5 text-xs text-slate-400 leading-relaxed font-mono">
-              <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">W</kbd> or <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">↑</kbd> is throttle accelerator.</p>
-              <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">S</kbd> or <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">↓</kbd> is brake decelerator.</p>
-              <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">A</kbd> / <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">D</kbd> or <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">←</kbd> / <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">→</kbd> steer freely.</p>
-              <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">R</kbd> voluntarily rejoin track center.</p>
-              <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">C</kbd> toggles cameras view.</p>
-
-              <div className="pt-2 border-t border-emerald-900/60 mt-0.5 text-emerald-300">
-                <p className="font-bold text-emerald-400 mb-0.5 flex items-center gap-1">🌐 TOTAL DRIVING FREEDOM</p>
-                <p className="text-[10px] text-emerald-200">No invisible walls or track snapping: explore open fields, cut corners, and roam anywhere across the terrain!</p>
+            <div className="flex flex-col gap-2 text-[11px] font-mono">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex gap-1"><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-600">W</kbd><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-600">S</kbd></span>
+                <span className="text-slate-400">Throttle / Brake</span>
               </div>
-              
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex gap-1"><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-600">A</kbd><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-600">D</kbd></span>
+                <span className="text-slate-400">Steer (Arrows ok)</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-600">R</kbd>
+                <span className="text-slate-400">Rejoin Track</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-600">C</kbd>
+                <span className="text-slate-400">Switch Camera</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex gap-1"><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-600">Esc</kbd><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-600">P</kbd></span>
+                <span className="text-slate-400">Pause Race</span>
+              </div>
+
+              {isSolarMode && (
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-amber-500/25">
+                  <kbd className="px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-500/50">B</kbd>
+                  <span className="text-amber-300">Eco / Cruise / Boost</span>
+                </div>
+              )}
+
               {transmissionMode === "Manual" && (
-                <div className="pt-2 border-t border-slate-800 mt-1 text-slate-300">
-                  <p className="font-bold text-red-400 mb-1 flex items-center gap-1">⚠️ MANUAL GEARBOX ACTIVE</p>
-                  <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">Shift</kbd> to change Gear UP.</p>
-                  <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">Ctrl</kbd> or <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-700">X</kbd> to change Gear DOWN.</p>
+                <div className="flex flex-col gap-1.5 pt-2 border-t border-slate-800">
+                  <div className="flex items-center justify-between gap-2">
+                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-600">Shift</kbd>
+                    <span className="text-red-300">Gear Up</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-600">Ctrl / X</kbd>
+                    <span className="text-red-300">Gear Down</span>
+                  </div>
                 </div>
               )}
 
               {currentCar.isFlyingCar && (
-                <div className="pt-2 border-t border-cyan-800/60 mt-1 text-cyan-300">
-                  <p className="font-bold text-cyan-400 mb-1 flex items-center gap-1"><Rocket className="w-3.5 h-3.5 text-cyan-400" /> VTOL FLIGHT CONTROLS</p>
-                  <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-cyan-500/50">F</kbd> toggles VTOL Flight Mode.</p>
-                  <p><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-cyan-500/50">E</kbd> / <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-cyan-500/50">Q</kbd> ascend & descend altitude.</p>
-                  <p className="text-[10px] text-cyan-200 mt-0.5">Soar high above barriers, mountains, and trees with zero drag!</p>
+                <div className="flex flex-col gap-1.5 pt-2 border-t border-cyan-800/60">
+                  <div className="flex items-center justify-between gap-2">
+                    <kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 border border-cyan-500/50">F</kbd>
+                    <span className="text-cyan-300">Toggle VTOL Flight</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex gap-1"><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 border border-cyan-500/50">E</kbd><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 border border-cyan-500/50">Q</kbd></span>
+                    <span className="text-cyan-300">Climb / Descend</span>
+                  </div>
                 </div>
               )}
             </div>
           </div>
 
           {/* Core Telemetry Gauge Box */}
-          <div className="flex flex-col gap-4 mt-auto">
-            <h2 className="text-xs font-bold tracking-widest text-slate-400 uppercase flex items-center gap-1.5">
-              ⚡ LIVE F1 INSTRUMENTS
+          <div className="flex flex-col gap-3 mt-auto pt-4">
+            <h2 className="text-[11px] font-bold tracking-widest text-slate-300 uppercase flex items-center gap-1.5">
+              <Zap className={`w-3.5 h-3.5 ${isSolarMode ? "text-amber-400" : "text-red-400"}`} />
+              {isSolarMode ? "SOLAR TELEMETRY" : "LIVE INSTRUMENTS"}
             </h2>
 
-            <div className="p-4 rounded-xl bg-slate-900/15 border border-slate-850 flex flex-col gap-4 text-center">
+            <div className="p-4 rounded-xl bg-slate-900/40 border border-slate-800 flex flex-col gap-4 text-center">
               {/* Massive digital velocity meter */}
               <div className="flex flex-col">
-                <span className="text-4xl font-extrabold font-mono text-red-500 glow-red">
+                <span className={`text-5xl font-extrabold font-mono leading-none ${isSolarMode ? "text-amber-400" : "text-red-500 glow-red"}`}>
                   {isPlaying ? Math.round(speedRef.current) : 0}
                 </span>
-                <span className="text-[10px] font-mono tracking-widest text-slate-400 uppercase mt-0.5">VELOCITY KM/H</span>
+                <span className="text-[10px] font-mono tracking-widest text-slate-400 uppercase mt-1">KM/H</span>
               </div>
 
-              {/* Dynamic RPM gauge */}
+              {/* Dynamic RPM / Drive Output gauge */}
               <div className="flex flex-col gap-1.5">
-                <div className="flex justify-between text-[11px] font-mono text-slate-400 font-semibold px-1">
-                  <span>RPM GAUGE</span>
-                  <span className={rmpRef.current > 7800 ? "text-red-500 font-bold" : "text-slate-300"}>
-                    {isPlaying ? rmpRef.current : 0}
+                <div className="flex justify-between text-[11px] font-mono text-slate-400 font-semibold px-0.5">
+                  <span>{isSolarMode ? "MOTOR OUTPUT" : "RPM"}</span>
+                  <span className={rmpRef.current > 7800 ? "text-red-400 font-bold" : "text-slate-200"}>
+                    {isPlaying ? (isSolarMode ? `${solarHud.outKw.toFixed(1)} kW` : rmpRef.current) : (isSolarMode ? "0.0 kW" : 0)}
                   </span>
                 </div>
                 {/* Visual bar gradient */}
-                <div className="h-4 w-full bg-slate-850 rounded border border-slate-800 overflow-hidden flex">
+                <div className="h-3.5 w-full bg-slate-800 rounded border border-slate-700 overflow-hidden flex">
                   {Array.from({ length: 40 }).map((_, idx) => {
-                    const activeRatio = (isPlaying ? rmpRef.current : 0) / 9000;
+                    const activeRatio = isSolarMode
+                      ? Math.min(1, solarHud.outKw / 9)
+                      : (isPlaying ? rmpRef.current : 0) / 9000;
                     const segmentRatio = idx / 40;
                     const isActive = segmentRatio <= activeRatio;
                     return (
@@ -2452,7 +2836,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
                             ? idx < 20
                               ? "bg-emerald-500"
                               : idx < 32
-                              ? "bg-yellow-500"
+                              ? "bg-amber-400"
                               : "bg-red-500 animate-pulse"
                             : "bg-slate-800/40"
                         }`}
@@ -2463,17 +2847,19 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
               </div>
 
               {/* Grid with Gear ratio and Lateral Gs */}
-              <div className="grid grid-cols-2 gap-3 pt-2">
-                <div className="p-2 bg-slate-950/25 rounded-lg border border-slate-850">
-                  <p className="text-[10px] font-mono text-slate-400 uppercase">ACTIVE GEAR</p>
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <div className="p-2.5 bg-slate-950/60 rounded-lg border border-slate-800">
+                  <p className="text-[10px] font-mono text-slate-400 uppercase">GEAR</p>
                   <p className="text-2xl font-bold font-mono text-slate-100 glow-blue">
                     {isPlaying ? gearRef.current : 1}
                   </p>
                 </div>
-                <div className="p-2 bg-slate-950/25 rounded-lg border border-slate-850">
-                  <p className="text-[10px] font-mono text-slate-400 uppercase">LATERAL G-FORCE</p>
-                  <p className="text-base font-bold font-mono text-slate-100 mt-1">
-                    {isPlaying ? (1.0 + (speedRef.current / currentCar.currentSpecs.topSpeed) * (currentCar.currentSpecs.grip - 1.0)).toFixed(2) : "0.00"} G
+                <div className="p-2.5 bg-slate-950/60 rounded-lg border border-slate-800">
+                  <p className="text-[10px] font-mono text-slate-400 uppercase">{isSolarMode ? "SOLAR SOC" : "LATERAL G"}</p>
+                  <p className={`text-base font-bold font-mono mt-1 ${isSolarMode ? (solarHud.lowBattery ? "text-red-400" : "text-emerald-400") : "text-slate-100"}`}>
+                    {isSolarMode
+                      ? `${solarHud.soc}%`
+                      : `${isPlaying ? (1.0 + (speedRef.current / currentCar.currentSpecs.topSpeed) * (currentCar.currentSpecs.grip - 1.0)).toFixed(2) : "0.00"} G`}
                   </p>
                 </div>
               </div>
@@ -2490,7 +2876,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
                       {isFlightMode ? `${((flightAltitudeRef.current || 70) / 5).toFixed(1)} M` : "GROUND"}
                     </span>
                   </div>
-                  <div className="h-1.5 w-full bg-slate-850 rounded overflow-hidden flex">
+                  <div className="h-1.5 w-full bg-slate-800 rounded overflow-hidden flex">
                     <div 
                       className="h-full bg-cyan-400 transition-all duration-150" 
                       style={{ width: isFlightMode ? "85%" : "0%" }}

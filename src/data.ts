@@ -85,6 +85,24 @@ export const INITIAL_TRACKS: Track[] = [
     curbColorPrimary: "#ef4444",
     curbColorSecondary: "#ffffff",
     description: "A masterpiece figure-eight layout. Suzuka is globally revered by drivers for its sweeping S-Curves, the Degner complex, and the ultra-fast 130R sweeping left-hander."
+  },
+  {
+    id: "stuart_highway",
+    name: "Stuart Highway (WSC)",
+    location: "Darwin → Adelaide, Australia",
+    length: "3,022 km",
+    corners: 6,
+    difficulty: "Pro",
+    lapRecord: "31:04:00",
+    recordHolder: "Innoptus Solar Team",
+    bgGradStart: "#0369a1",
+    bgGradEnd: "#fed7aa",
+    segmentCount: 4200, // Even & divisible by 4/100 for seamless lap wrap
+    turnComplexity: 0.35, // Sweeping outback desert highway
+    curbColorPrimary: "#f59e0b",
+    curbColorSecondary: "#fef3c7",
+    isSolarChallenge: true,
+    description: "The legendary Bridgestone World Solar Challenge transcontinental route across the red Australian Outback. Manage solar irradiance, passing cloud cover, and battery discharge across endless desert straights."
   }
 ];
 
@@ -318,6 +336,92 @@ export const INITIAL_CARS: Car[] = [
     isFlyingCar: true,
     propulsionType: "spacex_thruster",
     description: "Equipped with the SpaceX sub-orbital rocket thruster package and VTOL tilt-rotor hover repulsors. Can lift directly into aerial flight mode, hovering above track tarmac and bypassing gravel traps with plasma rocket thrust!"
+  },
+  {
+    id: "solar_nuna",
+    name: "Nuna 12 Solar Challenger",
+    brand: "Delft Solar",
+    class: "R",
+    price: 0,
+    unlockedAtStreak: 0,
+    baseSpecs: {
+      topSpeed: 175,
+      acceleration: 5.2,
+      braking: 28.0,
+      grip: 1.55
+    },
+    currentSpecs: {
+      topSpeed: 175,
+      acceleration: 5.2,
+      braking: 28.0,
+      grip: 1.55
+    },
+    maxSpecs: {
+      topSpeed: 215,
+      acceleration: 3.8,
+      braking: 22.0,
+      grip: 1.95
+    },
+    upgrades: {
+      engine: 0,
+      drivetrain: 0,
+      aerodynamics: 0,
+      tyres: 0
+    },
+    owned: true,
+    color: "#0f172a",
+    shadowColor: "#0284c7",
+    emoji: "☀️",
+    accentColor: "#f59e0b",
+    isSolarCar: true,
+    solarArrayKw: 1.45,
+    batteryKwh: 5.2,
+    dragCoeff: 0.088,
+    propulsionType: "solar_electric",
+    description: "Bullet-wing monocrystalline solar challenger engineered for the 3,022 km Stuart Highway. Offset fighter-jet canopy and ultra-low 0.088 Cd let it cruise near net-zero energy under full Australian sun."
+  },
+  {
+    id: "solar_sunswift",
+    name: "Sunswift 7 Solar",
+    brand: "UNSW Racing",
+    class: "S",
+    price: 0,
+    unlockedAtStreak: 0,
+    baseSpecs: {
+      topSpeed: 168,
+      acceleration: 4.9,
+      braking: 27.0,
+      grip: 1.62
+    },
+    currentSpecs: {
+      topSpeed: 168,
+      acceleration: 4.9,
+      braking: 27.0,
+      grip: 1.62
+    },
+    maxSpecs: {
+      topSpeed: 205,
+      acceleration: 3.6,
+      braking: 21.5,
+      grip: 2.02
+    },
+    upgrades: {
+      engine: 0,
+      drivetrain: 0,
+      aerodynamics: 0,
+      tyres: 0
+    },
+    owned: true,
+    color: "#eab308",
+    shadowColor: "#a16207",
+    emoji: "⚡",
+    accentColor: "#0f172a",
+    isSolarCar: true,
+    solarArrayKw: 1.28,
+    batteryKwh: 4.8,
+    dragCoeff: 0.095,
+    propulsionType: "solar_electric",
+    description: "Lightweight Australian gold solar cruiser built to hold relentless highway efficiency with rapid regenerative braking and agile handling across desert wind gusts."
   }
 ];
 

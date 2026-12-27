@@ -523,15 +523,82 @@ function buildWheelAssembly(opts: {
 // ---------------------------------------------------------------------------
 // Per-Model Silhouette Specifications
 // ---------------------------------------------------------------------------
-type ModelVariant = "porsche" | "ferrari" | "mclaren" | "valkyrie" | "koenigsegg" | "tesla";
+type ModelVariant = "porsche" | "ferrari" | "mclaren" | "valkyrie" | "koenigsegg" | "tesla" | "solar";
 
 function getModelVariant(car: Car): ModelVariant {
+  if (car.isSolarCar || car.id.startsWith("solar_") || car.propulsionType === "solar_electric") return "solar";
   if (car.isFlyingCar || car.id === "tesla_flying_roadster" || car.brand === "Tesla") return "tesla";
   if (car.id.includes("ferrari") || car.brand === "Ferrari") return "ferrari";
   if (car.id.includes("mclaren") || car.brand === "McLaren") return "mclaren";
   if (car.id.includes("valkyrie") || car.brand === "Aston Martin") return "valkyrie";
   if (car.id.includes("koenigsegg") || car.brand === "Koenigsegg") return "koenigsegg";
   return "porsche";
+}
+
+let cachedSolarCellTexture: THREE.CanvasTexture | null = null;
+function getSolarCellTexture(): THREE.CanvasTexture {
+  if (cachedSolarCellTexture) return cachedSolarCellTexture;
+  const W = 512;
+  const H = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext("2d")!;
+
+  ctx.fillStyle = "#08142b";
+  ctx.fillRect(0, 0, W, H);
+
+  const cols = 8;
+  const rows = 14;
+  const cw = W / cols;
+  const ch = H / rows;
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const shade = 12 + ((r * 7 + c * 13) % 10);
+      const grad = ctx.createLinearGradient(c * cw, r * ch, (c + 1) * cw, (r + 1) * ch);
+      grad.addColorStop(0, `rgb(${shade}, ${36 + (c % 3) * 8}, ${96 + (r % 4) * 12})`);
+      grad.addColorStop(0.5, `rgb(${shade + 8}, ${52 + ((r + c) % 3) * 10}, ${134 + ((r + c) % 4) * 10})`);
+      grad.addColorStop(1, `rgb(${shade}, ${34 + (r % 3) * 7}, ${88 + (c % 4) * 10})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(c * cw + 2, r * ch + 2, cw - 4, ch - 4);
+
+      // Fine silver horizontal busbars
+      ctx.strokeStyle = "rgba(186, 230, 253, 0.32)";
+      ctx.lineWidth = 1;
+      for (let b = 1; b <= 3; b++) {
+        const y = r * ch + (ch / 4) * b;
+        ctx.beginPath();
+        ctx.moveTo(c * cw + 2, y);
+        ctx.lineTo((c + 1) * cw - 2, y);
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Subtle chamfered corner cell separators
+  ctx.strokeStyle = "rgba(226, 232, 240, 0.55)";
+  ctx.lineWidth = 2;
+  for (let c = 0; c <= cols; c++) {
+    ctx.beginPath();
+    ctx.moveTo(c * cw, 0);
+    ctx.lineTo(c * cw, H);
+    ctx.stroke();
+  }
+  for (let r = 0; r <= rows; r++) {
+    ctx.beginPath();
+    ctx.moveTo(0, r * ch);
+    ctx.lineTo(W, r * ch);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  cachedSolarCellTexture = tex;
+  return tex;
 }
 
 function createCoreBodyShape(variant: ModelVariant): THREE.Shape {
@@ -836,6 +903,183 @@ export function buildCarModel(car: Car, options: CarBuildOptions = {}): BuiltCar
   const thrusterPlumes: THREE.Mesh[] = [];
   const canardWings: THREE.Mesh[] = [];
   let hoverAura: THREE.Mesh | null = null;
+
+  // Dedicated World Solar Challenge catamaran / bullet-wing model
+  if (variant === "solar") {
+    const solarTex = getSolarCellTexture();
+    const solarDeckMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        map: solarTex,
+        color: "#ffffff",
+        metalness: 0.35,
+        roughness: 0.14,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.04,
+        envMapIntensity: 1.5,
+      })
+    );
+
+    const hullBodyMat = trackMat(
+      new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(paintHex),
+        metalness: 0.32,
+        roughness: 0.22,
+        clearcoat: 0.95,
+        clearcoatRoughness: 0.06,
+      })
+    );
+
+    // Wide ultra-flat airfoil deck profile (top-down silhouette extruded gently)
+    const wingShape = new THREE.Shape();
+    wingShape.moveTo(0, 2.48); // sleek nose tip (+Z mapped below)
+    wingShape.bezierCurveTo(0.88, 2.42, 1.04, 1.72, 1.04, 0.95);
+    wingShape.lineTo(1.02, -1.65);
+    wingShape.bezierCurveTo(1.00, -2.26, 0.72, -2.50, 0, -2.52);
+    wingShape.bezierCurveTo(-0.72, -2.50, -1.00, -2.26, -1.02, -1.65);
+    wingShape.lineTo(-1.04, 0.95);
+    wingShape.bezierCurveTo(-1.04, 1.72, -0.88, 2.42, 0, 2.48);
+
+    const deckGeom = trackGeom(
+      new THREE.ExtrudeGeometry(wingShape, {
+        depth: 0.22,
+        bevelEnabled: true,
+        bevelSegments: 4,
+        steps: 1,
+        bevelSize: 0.07,
+        bevelThickness: 0.06,
+      })
+    );
+    deckGeom.rotateX(Math.PI / 2); // Lie flat along XZ with nose pointing +Z
+    const mainDeck = new THREE.Mesh(deckGeom, hullBodyMat);
+    mainDeck.position.set(0, 0.50, 0);
+    mainDeck.castShadow = true;
+    mainDeck.receiveShadow = true;
+    group.add(mainDeck);
+
+    // Recessed glossy photovoltaic monocrystalline solar array sheet across the top deck
+    const arrayGeom = trackGeom(new THREE.PlaneGeometry(1.78, 4.30));
+    const arrayMesh = new THREE.Mesh(arrayGeom, solarDeckMat);
+    arrayMesh.rotation.x = -Math.PI / 2;
+    arrayMesh.position.set(0, 0.568, -0.02);
+    arrayMesh.receiveShadow = true;
+    group.add(arrayMesh);
+
+    // Metallic accent pinstripe flanking the solar array
+    const stripeGeom = trackGeom(new THREE.BoxGeometry(0.045, 0.03, 4.25));
+    for (const side of [-1, 1]) {
+      const stripe = new THREE.Mesh(stripeGeom, accentMat);
+      stripe.position.set(side * 0.92, 0.555, -0.02);
+      group.add(stripe);
+    }
+
+    // Offset teardrop fighter-jet driver canopy bubble (signature Nuna / WSC layout!)
+    const canopyOuterGeom = trackGeom(new THREE.SphereGeometry(0.36, 24, 18));
+    canopyOuterGeom.scale(0.92, 0.92, 2.85);
+    const canopy = new THREE.Mesh(canopyOuterGeom, glassMat);
+    canopy.position.set(0.34, 0.72, 0.16);
+    canopy.castShadow = true;
+    group.add(canopy);
+
+    // Sculpted rear fairing tapering out of the driver pod
+    const fairingGeom = trackGeom(new THREE.ConeGeometry(0.32, 1.85, 16));
+    fairingGeom.rotateX(-Math.PI / 2);
+    fairingGeom.scale(0.88, 0.76, 1.0);
+    const fairing = new THREE.Mesh(fairingGeom, hullBodyMat);
+    fairing.position.set(0.34, 0.68, -1.25);
+    fairing.castShadow = true;
+    group.add(fairing);
+
+    // Shark-fin yaw stabilizer along the rear spine (trails toward -Z after rotateY(+90deg))
+    const finShape = new THREE.Shape();
+    finShape.moveTo(0, 0);
+    finShape.lineTo(1.35, 0);
+    finShape.quadraticCurveTo(1.42, 0.28, 1.18, 0.34);
+    finShape.lineTo(0, 0.04);
+    const finGeom = trackGeom(new THREE.ExtrudeGeometry(finShape, { depth: 0.04, bevelEnabled: false }));
+    finGeom.rotateY(Math.PI / 2);
+    const fin = new THREE.Mesh(finGeom, accentMat);
+    fin.position.set(0.32, 0.70, -0.68);
+    group.add(fin);
+
+    // Aerodynamic wheel-spat fairings (4 streamlined pods hugging low-resistance solar wheels)
+    const spatGeom = trackGeom(new THREE.SphereGeometry(0.36, 18, 14));
+    spatGeom.scale(0.55, 0.76, 2.15);
+    const solarWheelDefs: Array<{ name: "fl" | "fr" | "rl" | "rr"; x: number; z: number; side: 1 | -1; isFront: boolean }> = [
+      { name: "fl", x: 0.80, z: 1.48, side: 1, isFront: true },
+      { name: "fr", x: -0.80, z: 1.48, side: -1, isFront: true },
+      { name: "rl", x: 0.78, z: -1.48, side: 1, isFront: false },
+      { name: "rr", x: -0.78, z: -1.48, side: -1, isFront: false },
+    ];
+    for (const def of solarWheelDefs) {
+      const spat = new THREE.Mesh(spatGeom, hullBodyMat);
+      spat.position.set(def.x, 0.31, def.z);
+      spat.castShadow = true;
+      group.add(spat);
+
+      const wGroup = buildWheelAssembly({
+        name: def.name,
+        side: def.side,
+        radius: 0.28,
+        width: 0.14,
+        isFront: def.isFront,
+        isTesla: false,
+        isAI,
+        tireMat,
+        rimMat,
+        rimDarkMat,
+        accentMat,
+        rotorMat,
+        caliperMat,
+        plasmaMat,
+      });
+      wGroup.position.set(def.x, 0.28, def.z);
+      group.add(wGroup);
+      wheelAssemblies.push(wGroup);
+    }
+
+    // Minimalist LED DRL light blade & rear brake light bar
+    const drlGeom = trackGeom(new THREE.BoxGeometry(0.46, 0.045, 0.08));
+    for (const side of [-1, 1]) {
+      const hl = new THREE.Mesh(drlGeom, headLightMat);
+      hl.position.set(side * 0.50, 0.44, 2.40);
+      group.add(hl);
+    }
+    const tailGeom = trackGeom(new THREE.BoxGeometry(0.84, 0.055, 0.08));
+    const tailBar = new THREE.Mesh(tailGeom, tailLightMat);
+    tailBar.position.set(0, 0.46, -2.50);
+    group.add(tailBar);
+    brakeLightMeshes.push(tailBar);
+
+    // Soft radial contact shadow
+    const shadowPlate = new THREE.Mesh(
+      trackGeom(new THREE.PlaneGeometry(2.75, 5.55)),
+      trackMat(
+        new THREE.MeshBasicMaterial({
+          map: textures.contactShadow,
+          transparent: true,
+          opacity: 0.68,
+          depthWrite: false,
+        })
+      )
+    );
+    shadowPlate.rotation.x = -Math.PI / 2;
+    shadowPlate.position.y = 0.012;
+    group.add(shadowPlate);
+
+    return {
+      group,
+      wheelAssemblies,
+      brakeLightMeshes,
+      thrusterPlumes,
+      hoverAura,
+      shadowPlate,
+      canardWings,
+      dispose: () => {
+        geometries.forEach((g) => g.dispose());
+        materials.forEach((m) => m.dispose());
+      },
+    };
+  }
 
   // Staggered Supercar Stance Coordinates
   const zFront = 1.34;

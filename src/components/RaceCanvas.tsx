@@ -2261,7 +2261,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       <div className="absolute inset-0 w-full h-full overflow-hidden">
         
         {/* Left Hand: Sector Times, Competitors list (Floating Overlay) */}
-        <div className="absolute left-6 top-6 bottom-6 w-80 z-10 bg-transparent border border-slate-800/50 p-5 rounded-xl flex flex-col gap-5 overflow-y-auto hidden lg:flex pointer-events-auto">
+        <div className="absolute left-6 top-6 bottom-6 w-80 z-10 bg-transparent p-5 rounded-xl flex flex-col gap-5 overflow-y-auto hidden lg:flex pointer-events-auto">
           
           {/* Race Leaderboard */}
           <div className="flex flex-col gap-3">
@@ -2732,7 +2732,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
           </div>
 
         {/* Right Hand Side: Digital Dashboard Instrument console (Floating Overlay) */}
-        <div className="absolute right-6 top-6 bottom-6 w-80 z-10 bg-transparent border border-slate-800/70 p-5 rounded-xl flex flex-col justify-between hidden lg:flex pointer-events-auto overflow-y-auto">
+        <div className="absolute right-6 top-6 bottom-6 w-80 z-10 bg-transparent p-5 rounded-xl flex flex-col justify-between hidden lg:flex pointer-events-auto overflow-y-auto">
           
           {/* Compact Keycap Controls */}
           <div className="p-4 rounded-xl bg-slate-900/40 border border-slate-800/60">

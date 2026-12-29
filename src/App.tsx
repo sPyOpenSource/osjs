@@ -24,8 +24,16 @@ import {
   Trash2,
   X,
   User,
-  Sun
+  Sun,
+  Video,
+  Download
 } from "lucide-react";
+import {
+  RecordedClip,
+  formatRecordingDuration,
+  formatFileSize,
+  downloadRecordedClip,
+} from "./utils/raceRecorder";
 
 export default function App() {
   // Career Wallet & Career Stats
@@ -59,6 +67,33 @@ export default function App() {
     prizeEarned: number;
     speedRecord: number;
   } | null>(null);
+  const [lastRecordedClip, setLastRecordedClip] = useState<RecordedClip | null>(null);
+  const lastRecordedClipRef = useRef<RecordedClip | null>(null);
+  lastRecordedClipRef.current = lastRecordedClip;
+
+  useEffect(() => {
+    return () => {
+      if (lastRecordedClipRef.current) {
+        URL.revokeObjectURL(lastRecordedClipRef.current.url);
+      }
+    };
+  }, []);
+
+  const handleRecordingReady = (clip: RecordedClip) => {
+    setLastRecordedClip((prev) => {
+      if (prev && prev.url !== clip.url) {
+        URL.revokeObjectURL(prev.url);
+      }
+      return clip;
+    });
+  };
+
+  const handleDiscardLastClip = () => {
+    setLastRecordedClip((prev) => {
+      if (prev) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+  };
 
   // Load career data upon initialization from browser local storage
   useEffect(() => {
@@ -1328,6 +1363,7 @@ export default function App() {
               onRaceFinished={handleRaceComplete}
               onExit={() => setActiveScreen("lobby")}
               onRestart={() => setRaceSessionKey((k) => k + 1)}
+              onRecordingReady={handleRecordingReady}
             />
           </ErrorBoundary>
         </div>
@@ -1401,6 +1437,43 @@ export default function App() {
                 </p>
               </div>
             </div>
+
+            {/* Saved Gameplay Recording Preview */}
+            {lastRecordedClip && (
+              <div className="p-4 bg-black/50 border border-red-500/30 rounded-none space-y-3 text-left">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Video className="w-4 h-4 text-red-400" />
+                    <span className="text-[10px] font-mono font-black tracking-widest text-red-300 uppercase">
+                      Race Recording • {formatRecordingDuration(lastRecordedClip.durationSec)} • {formatFileSize(lastRecordedClip.sizeBytes)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => downloadRecordedClip(lastRecordedClip)}
+                      className="px-3 py-1.5 bg-emerald-500 hover:bg-emerald-400 text-black font-black uppercase text-[10px] tracking-wider flex items-center gap-1.5 cursor-pointer transition"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Download
+                    </button>
+                    <button
+                      onClick={handleDiscardLastClip}
+                      className="px-2.5 py-1.5 bg-red-950/50 hover:bg-red-600 border border-red-500/40 text-red-300 hover:text-white font-bold uppercase text-[10px] tracking-wider flex items-center gap-1 cursor-pointer transition"
+                      title="Delete recording"
+                    >
+                      <Trash2 className="w-3 h-3" /> Discard
+                    </button>
+                  </div>
+                </div>
+                <div className="bg-black border border-white/10 aspect-video overflow-hidden">
+                  <video
+                    src={lastRecordedClip.url}
+                    controls
+                    playsInline
+                    className="w-full h-full object-contain"
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Call to actions */}
             <div className="pt-2 flex flex-wrap justify-end gap-3 font-sans">

@@ -14,7 +14,15 @@ import {
   triggerImpactImpulse,
   stepImpactSpring,
 } from "../utils/collisionEffects";
-import { Play, Pause, RotateCcw, Volume2, VolumeX, Eye, Award, Compass, Sparkles, Rocket, Zap, Sun, Cloud, BatteryCharging, ChevronLeft, ChevronRight, Home } from "lucide-react";
+import { Play, Pause, RotateCcw, Volume2, VolumeX, Eye, Award, Compass, Sparkles, Rocket, Zap, Sun, Cloud, BatteryCharging, ChevronLeft, ChevronRight, Home, Video, Square, Download, Trash2 } from "lucide-react";
+import {
+  RecordedClip,
+  pickSupportedMimeType,
+  formatRecordingDuration,
+  formatFileSize,
+  buildRecordingFilename,
+  downloadRecordedClip,
+} from "../utils/raceRecorder";
 
 interface RaceCanvasProps {
   currentCar: Car;
@@ -23,6 +31,7 @@ interface RaceCanvasProps {
   onRaceFinished: (data: { position: number; lapTimes: number[]; prizeEarned: number; speedRecord: number }) => void;
   onExit: () => void;
   onRestart?: () => void;
+  onRecordingReady?: (clip: RecordedClip) => void;
 }
 
 // Key code mapping
@@ -177,7 +186,7 @@ function createTrackSegments(track: Track, segmentLength: number): RoadSegment[]
   return segments;
 }
 
-export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRaceFinished, onExit, onRestart }: RaceCanvasProps) {
+export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRaceFinished, onExit, onRestart, onRecordingReady }: RaceCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   
@@ -194,6 +203,24 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [transmissionMode, setTransmissionMode] = useState<"Auto" | "Manual">("Auto");
   const racePositionRef = useRef<number>(6);
+
+  // Gameplay Video + Audio Recording state
+  const [isRecording, setIsRecording] = useState<boolean>(false);
+  const isRecordingRef = useRef<boolean>(false);
+  const [recordingSec, setRecordingSec] = useState<number>(0);
+  const [recordedClip, setRecordedClip] = useState<RecordedClip | null>(null);
+  const recordedClipRef = useRef<RecordedClip | null>(null);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordedChunksRef = useRef<BlobPart[]>([]);
+  const recordingStreamRef = useRef<MediaStream | null>(null);
+  const recordingElapsedMsRef = useRef<number>(0);
+  const recordingSegmentStartRef = useRef<number>(0);
+  const recordingHandOffRef = useRef<boolean>(false);
+  const recordingAutoPauseRef = useRef<boolean>(true);
+  const audioDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const onRecordingReadyRef = useRef<((clip: RecordedClip) => void) | undefined>(onRecordingReady);
+  onRecordingReadyRef.current = onRecordingReady;
   
   // VTOL Flight Mode for Tesla / Flying Cars & Vehicle Dynamics (starts grounded on track)
   const [isFlightMode, setIsFlightMode] = useState<boolean>(false);
@@ -863,22 +890,209 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     });
   };
 
+  const discardRecordedClip = () => {
+    const existing = recordedClipRef.current;
+    if (existing) {
+      URL.revokeObjectURL(existing.url);
+    }
+    recordedClipRef.current = null;
+    setRecordedClip(null);
+  };
+
+  const stopRecording = (options?: { handOff?: boolean; pauseForPreview?: boolean }) => {
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state === "inactive") return;
+    recordingHandOffRef.current = !!options?.handOff;
+    recordingAutoPauseRef.current = options?.pauseForPreview !== false;
+
+    if (recordingSegmentStartRef.current > 0) {
+      recordingElapsedMsRef.current += Math.max(0, Date.now() - recordingSegmentStartRef.current);
+      recordingSegmentStartRef.current = 0;
+    }
+
+    try {
+      recorder.stop();
+    } catch {
+      isRecordingRef.current = false;
+      setIsRecording(false);
+    }
+  };
+
+  const startRecording = () => {
+    const canvas = canvasRef.current as (HTMLCanvasElement & { captureStream?: (frameRate?: number) => MediaStream }) | null;
+    if (!canvas || typeof canvas.captureStream !== "function" || typeof MediaRecorder === "undefined") {
+      setRecordingError("Recording is not supported in this browser.");
+      setTimeout(() => setRecordingError(null), 3500);
+      return;
+    }
+
+    // Clear previous un-saved preview clip before starting a new take
+    if (recordedClipRef.current) {
+      discardRecordedClip();
+    }
+
+    try {
+      const videoStream = canvas.captureStream(60);
+      const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
+      const audioDest = audioDestRef.current;
+      if (audioDest && audioDest.stream) {
+        tracks.push(...audioDest.stream.getAudioTracks());
+      }
+      const combined = new MediaStream(tracks);
+      const mimeType = pickSupportedMimeType();
+      const options: MediaRecorderOptions = mimeType
+        ? { mimeType, videoBitsPerSecond: 6_000_000 }
+        : { videoBitsPerSecond: 6_000_000 };
+
+      const recorder = new MediaRecorder(combined, options);
+      recordedChunksRef.current = [];
+      recordingStreamRef.current = videoStream;
+      recordingElapsedMsRef.current = 0;
+      recordingSegmentStartRef.current = isPausedRef.current ? 0 : Date.now();
+      recordingHandOffRef.current = false;
+      recordingAutoPauseRef.current = true;
+      setRecordingSec(0);
+      setRecordingError(null);
+
+      recorder.ondataavailable = (ev: BlobEvent) => {
+        if (ev.data && ev.data.size > 0) {
+          recordedChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const chunks = recordedChunksRef.current;
+        recordedChunksRef.current = [];
+        const usedMime = recorder.mimeType || mimeType || "video/webm";
+
+        // Stop only video tracks created by captureStream (leave live audio destination active)
+        recordingStreamRef.current?.getVideoTracks().forEach((t) => t.stop());
+        recordingStreamRef.current = null;
+        mediaRecorderRef.current = null;
+        isRecordingRef.current = false;
+        setIsRecording(false);
+
+        const durationSec = Math.max(1, Math.round(recordingElapsedMsRef.current / 1000));
+        if (chunks.length === 0) return;
+
+        const blob = new Blob(chunks, { type: usedMime });
+        const clip: RecordedClip = {
+          url: URL.createObjectURL(blob),
+          filename: buildRecordingFilename(currentTrack.name, currentCar.name, usedMime),
+          mimeType: usedMime,
+          sizeBytes: blob.size,
+          durationSec,
+          createdAt: Date.now(),
+        };
+
+        if (recordingHandOffRef.current && onRecordingReadyRef.current) {
+          onRecordingReadyRef.current(clip);
+          return;
+        }
+
+        recordedClipRef.current = clip;
+        setRecordedClip(clip);
+
+        // Pause simulation so player can preview safely without running off-track
+        if (recordingAutoPauseRef.current && !isPausedRef.current) {
+          isPausedRef.current = true;
+          setIsPaused(true);
+          pauseStartedAtRef.current = Date.now();
+          keysPressedRef.current = {};
+          if (engineGainNodeRef.current) engineGainNodeRef.current.gain.value = 0;
+          if (tireScreechGainNodeRef.current) tireScreechGainNodeRef.current.gain.value = 0;
+          if (screamerGainNodeRef.current) screamerGainNodeRef.current.gain.value = 0;
+        }
+      };
+
+      recorder.onerror = () => {
+        setRecordingError("Recording encountered an error.");
+        setTimeout(() => setRecordingError(null), 3500);
+        isRecordingRef.current = false;
+        setIsRecording(false);
+        mediaRecorderRef.current = null;
+      };
+
+      recorder.start(250);
+      mediaRecorderRef.current = recorder;
+      isRecordingRef.current = true;
+      setIsRecording(true);
+      if (isPausedRef.current && recorder.state === "recording") {
+        recorder.pause();
+      }
+    } catch {
+      setRecordingError("Could not start video recording.");
+      setTimeout(() => setRecordingError(null), 3500);
+    }
+  };
+
+  const toggleRecording = () => {
+    if (isRecordingRef.current) {
+      stopRecording({ handOff: false, pauseForPreview: true });
+    } else {
+      startRecording();
+    }
+  };
+
+  // Update live REC timer while recording and unpaused
+  useEffect(() => {
+    if (!isRecording) return;
+    const id = setInterval(() => {
+      const liveMs =
+        recordingElapsedMsRef.current +
+        (recordingSegmentStartRef.current > 0 ? Math.max(0, Date.now() - recordingSegmentStartRef.current) : 0);
+      setRecordingSec(Math.floor(liveMs / 1000));
+    }, 250);
+    return () => clearInterval(id);
+  }, [isRecording]);
+
+  // Ensure active recorder & un-handed-off Object URLs are cleaned up on unmount
+  useEffect(() => {
+    return () => {
+      const recorder = mediaRecorderRef.current;
+      if (recorder && recorder.state !== "inactive") {
+        recordingAutoPauseRef.current = false;
+        try {
+          recorder.stop();
+        } catch {}
+      }
+      recordingStreamRef.current?.getVideoTracks().forEach((t) => t.stop());
+      recordingStreamRef.current = null;
+      if (recordedClipRef.current && !recordingHandOffRef.current) {
+        URL.revokeObjectURL(recordedClipRef.current.url);
+        recordedClipRef.current = null;
+      }
+    };
+  }, []);
+
   const togglePause = () => {
     if (!isPlaying) return;
     const next = !isPausedRef.current;
     isPausedRef.current = next;
     setIsPaused(next);
+    const recorder = mediaRecorderRef.current;
     if (next) {
       pauseStartedAtRef.current = Date.now();
       keysPressedRef.current = {};
       if (engineGainNodeRef.current) engineGainNodeRef.current.gain.value = 0;
       if (tireScreechGainNodeRef.current) tireScreechGainNodeRef.current.gain.value = 0;
       if (screamerGainNodeRef.current) screamerGainNodeRef.current.gain.value = 0;
+      if (recorder && recorder.state === "recording") {
+        try { recorder.pause(); } catch {}
+        if (recordingSegmentStartRef.current > 0) {
+          recordingElapsedMsRef.current += Math.max(0, Date.now() - recordingSegmentStartRef.current);
+          recordingSegmentStartRef.current = 0;
+        }
+      }
     } else {
       const pausedMs = Math.max(0, Date.now() - pauseStartedAtRef.current);
       if (currentLapStartTimeRef.current > 0) currentLapStartTimeRef.current += pausedMs;
       if (currentSectorStartTimeRef.current > 0) currentSectorStartTimeRef.current += pausedMs;
       if (!isMutedRef.current && engineGainNodeRef.current) engineGainNodeRef.current.gain.value = 0.15;
+      if (recorder && recorder.state === "paused") {
+        try { recorder.resume(); } catch {}
+        recordingSegmentStartRef.current = Date.now();
+      }
     }
   };
 
@@ -891,7 +1105,22 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       }
 
       if ((e.code === "Escape" || e.code === "KeyP" || e.key.toLowerCase() === "p") && !e.repeat) {
+        if (recordedClipRef.current) {
+          const clip = recordedClipRef.current;
+          if (onRecordingReadyRef.current) {
+            onRecordingReadyRef.current(clip);
+          } else {
+            URL.revokeObjectURL(clip.url);
+          }
+          recordedClipRef.current = null;
+          setRecordedClip(null);
+        }
         togglePause();
+        return;
+      }
+
+      if ((e.code === "KeyV" || e.key.toLowerCase() === "v") && !e.repeat) {
+        toggleRecording();
         return;
       }
 
@@ -972,6 +1201,14 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       const ctx = new AudioCtx();
       audioContextRef.current = ctx;
 
+      // Tap Web Audio stream so gameplay recordings include engine, screech, crash & start beeps
+      try {
+        audioDestRef.current = ctx.createMediaStreamDestination();
+      } catch {
+        audioDestRef.current = null;
+      }
+      const audioDest = audioDestRef.current;
+
       const isTesla = currentCar.isFlyingCar || currentCar.brand === "Tesla" || isSolarMode;
 
       // 1. Core Engine Oscillator Setup (Lower register mechanical roar / Electric turbine hum)
@@ -989,6 +1226,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       engineOsc.connect(filter);
       filter.connect(engineGain);
       engineGain.connect(ctx.destination);
+      if (audioDest) engineGain.connect(audioDest);
       
       engineOsc.start();
       engineOscillatorRef.current = engineOsc;
@@ -1008,6 +1246,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       screamerOsc.connect(screamerFilter);
       screamerFilter.connect(screamerGain);
       screamerGain.connect(ctx.destination);
+      if (audioDest) screamerGain.connect(audioDest);
 
       screamerOsc.start();
       screamerOscillatorRef.current = screamerOsc;
@@ -1023,6 +1262,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       
       screechOsc.connect(screechGain);
       screechGain.connect(ctx.destination);
+      if (audioDest) screechGain.connect(audioDest);
       screechOsc.start();
       
       tireScreechNodeRef.current = screechOsc;
@@ -1045,6 +1285,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
     engineGainNodeRef.current = null;
     screamerGainNodeRef.current = null;
     tireScreechGainNodeRef.current = null;
+    audioDestRef.current = null;
     audioContextRef.current = null;
 
     if (engineOsc) {
@@ -1085,6 +1326,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
       crashOsc.connect(filter);
       filter.connect(gain);
       gain.connect(ctx.destination);
+      if (audioDestRef.current) gain.connect(audioDestRef.current);
 
       crashOsc.start();
       crashOsc.stop(ctx.currentTime + 0.38);
@@ -1195,6 +1437,7 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
         gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + (isGo ? 0.45 : 0.18));
         osc.connect(gain);
         gain.connect(ctx.destination);
+        if (audioDestRef.current) gain.connect(audioDestRef.current);
         osc.start();
         osc.stop(ctx.currentTime + (isGo ? 0.47 : 0.2));
       } catch {}
@@ -1626,6 +1869,9 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
 
         if (completedLapsRef.current >= totalLaps) {
           // Finished cup duel!
+          if (isRecordingRef.current) {
+            stopRecording({ handOff: true, pauseForPreview: false });
+          }
           setIsPlaying(false);
           cleanupSynth();
           requestCrewChiefRadio("won race");
@@ -2226,6 +2472,30 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
           </button>
 
           <button
+            onClick={toggleRecording}
+            className={`px-2 py-1 rounded-md text-[10px] font-mono font-bold border transition flex items-center gap-1.5 cursor-pointer shrink-0 ${
+              isRecording
+                ? "border-red-400 bg-red-600/90 text-white shadow-[0_0_12px_rgba(239,68,68,0.55)]"
+                : "border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-slate-200"
+            }`}
+            title={isRecording ? "Stop Recording (V)" : "Record Race Video (V)"}
+            aria-label={isRecording ? "Stop Recording" : "Start Recording"}
+          >
+            {isRecording ? (
+              <>
+                <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+                <span>{formatRecordingDuration(recordingSec)}</span>
+                <Square className="w-2.5 h-2.5 fill-current" />
+              </>
+            ) : (
+              <>
+                <Video className="w-3.5 h-3.5 text-red-400" />
+                <span className="hidden sm:inline">REC</span>
+              </>
+            )}
+          </button>
+
+          <button
             onClick={togglePause}
             className={`p-1.5 rounded-md border transition cursor-pointer ${isPaused ? "border-yellow-400 bg-yellow-500/20 text-yellow-300" : "border-slate-700 bg-slate-900/80 hover:bg-slate-800 text-slate-200"}`}
             title="Pause Race (Esc / P)"
@@ -2359,8 +2629,79 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
               }}
             />
 
+            {/* Transient recording error toast */}
+            {recordingError && (
+              <div className="absolute top-[74px] left-1/2 -translate-x-1/2 z-40 px-3.5 py-2 rounded-lg bg-red-950/90 border border-red-500/60 text-red-200 text-xs font-mono shadow-xl backdrop-blur-md">
+                {recordingError}
+              </div>
+            )}
+
+            {/* Recorded Clip Preview & Download Modal */}
+            {isPlaying && recordedClip && (
+              <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4 sm:p-6">
+                <div className="w-full max-w-2xl bg-[#0c0e14]/98 border border-slate-700 rounded-2xl p-5 shadow-2xl space-y-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-[10px] font-mono uppercase tracking-widest text-red-400 font-bold flex items-center gap-1.5">
+                        <Video className="w-3.5 h-3.5" /> Recording Ready
+                      </p>
+                      <h2 className="text-lg font-black uppercase tracking-wide text-white italic">
+                        {currentTrack.name} • {currentCar.name}
+                      </h2>
+                      <p className="text-[11px] font-mono text-slate-400">
+                        {formatRecordingDuration(recordedClip.durationSec)} • {formatFileSize(recordedClip.sizeBytes)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl overflow-hidden bg-black border border-slate-800 aspect-video">
+                    <video
+                      src={recordedClip.url}
+                      controls
+                      playsInline
+                      className="w-full h-full object-contain"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <button
+                      onClick={discardRecordedClip}
+                      className="px-3.5 py-2.5 rounded-xl bg-red-950/40 hover:bg-red-600 border border-red-500/40 text-red-300 hover:text-white font-bold text-xs uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Discard
+                    </button>
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={() => downloadRecordedClip(recordedClip)}
+                        className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-black text-xs uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition"
+                      >
+                        <Download className="w-4 h-4" /> Download
+                      </button>
+                      <button
+                        onClick={() => {
+                          if (onRecordingReadyRef.current) {
+                            onRecordingReadyRef.current(recordedClip);
+                            recordedClipRef.current = null;
+                          } else {
+                            URL.revokeObjectURL(recordedClip.url);
+                            recordedClipRef.current = null;
+                          }
+                          setRecordedClip(null);
+                          if (isPausedRef.current) togglePause();
+                        }}
+                        className="px-4 py-2.5 rounded-xl bg-yellow-500 hover:bg-yellow-400 text-black font-black text-xs uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" /> Resume Race
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Pause Modal Overlay */}
-            {isPlaying && isPaused && (
+            {isPlaying && isPaused && !recordedClip && (
               <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-6">
                 <div className="w-full max-w-sm bg-[#0c0e14]/95 border border-slate-700/80 rounded-2xl p-6 shadow-2xl space-y-5 text-center">
                   <div>
@@ -2759,6 +3100,12 @@ export default function RaceCanvas({ currentCar, currentTrack, difficulty, onRac
               <div className="flex items-center justify-between gap-2">
                 <span className="flex gap-1"><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-600">Esc</kbd><kbd className="px-1.5 py-0.5 rounded bg-slate-800 text-white border border-slate-600">P</kbd></span>
                 <span className="text-slate-400">Pause Race</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <kbd className={`px-1.5 py-0.5 rounded border ${isRecording ? "bg-red-600 text-white border-red-400" : "bg-slate-800 text-white border-slate-600"}`}>V</kbd>
+                <span className={isRecording ? "text-red-400 font-bold" : "text-slate-400"}>
+                  {isRecording ? `Stop Rec (${formatRecordingDuration(recordingSec)})` : "Record Clip"}
+                </span>
               </div>
 
               {isSolarMode && (
